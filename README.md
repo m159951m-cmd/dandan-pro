@@ -1,11 +1,13 @@
-# 단단 PRO 1.4.0
+# 단단 PRO 1.4.1
 
-[Windows 64비트 다운로드](https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.4.0/Dandan_PRO_1.4.0_Win64.zip) · [개인용 Spark 모바일 안내](mobile/README.md)
+[Windows 64비트 다운로드](https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.4.1/Dandan_PRO_1.4.1_Win64.zip) · [개인용 Spark 모바일 안내](mobile/README.md)
+
+코드 입력 후 Enter 또는 연결을 누르고 전송 승인 창에서 확인을 선택하세요.
 
 PC 앱은 파이썬 별도 설치가 필요 없습니다. 기존 버전에서 주문과 포지션이 없는 상태로 백업하고 종료한 다음 압축 전체를 새 폴더에 풀고 Dandan.exe를 실행하세요. 모의매매로 먼저 확인하세요. Windows 실기, 실제 주문 및 갤럭시 실수신 미검증.
 
 모바일은 프로젝트 소유자 개인 전용입니다. 다른 사용자는 연결하지 마세요. 기기 연결을 사용하지 않으면 모바일로 데이터를 전송하지 않습니다. 원격 중지는 신규 진입만 중지합니다. 알림은 PC 종료·인터넷 장애 시 전송되지 않습니다. 공개 저장소에 키나 계좌 자료를 올리지 마세요.
 
-SHA-256 d21d0057d96fd66c6913981cf1d9e670a914956c5fb952be23e35b3ca9c4030e
+SHA-256 9c583ed46d123299d8853ee7c467c79b5043f92b48126ea59fc49444073f0dd8
 
 기존 package 및 Build-ZIP.cmd는 1.1 복원용입니다. 모바일의 이전 functions 폴더는 1.3 전용이며 1.4에서는 배포하지 않습니다.
