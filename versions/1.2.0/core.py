@@ -1,0 +1,373 @@
+import ctypes as ct,os,time,json,socket,threading,logging
+from pathlib import Path
+from bot import *
+from PySide6.QtCore import QObject,Signal
+HOME=Path(os.getenv('LOCALAPPDATA',str(Path.home())))/'DandanPRO'
+def protect(data,decode=False):
+    class Blob(ct.Structure):
+        _fields_=[('size',ct.c_uint32),('ptr',ct.c_void_p)]
+    raw=ct.create_string_buffer(data)
+    inp=Blob(len(data),ct.addressof(raw))
+    out=Blob()
+    func=ct.windll.crypt32.CryptUnprotectData if decode else ct.windll.crypt32.CryptProtectData
+    if not func(ct.byref(inp),None,None,None,None,1,ct.byref(out)):
+        raise RuntimeError('Windows 계정 암호화 처리 실패')
+    try: return ct.string_at(out.ptr,out.size)
+    finally:
+        ct.memset(out.ptr,0,out.size)
+        ct.windll.kernel32.LocalFree(ct.c_void_p(out.ptr))
+
+def save(path,data):
+    temp=path.with_suffix('.tmp')
+    temp.write_bytes(data)
+    os.replace(temp,path)
+
+def desc(exc):
+    if isinstance(exc,RuntimeError):
+        return str(exc)[:160]
+    if isinstance(exc,OSError):return '연결 또는 파일 접근 실패 · 네트워크와 저장 경로를 확인하세요'
+    return '응답 또는 저장 상태 확인 필요 ('+type(exc).__name__+')'
+
+from rules import *
+import queue,copy,re
+def explain(e):
+    msg=desc(e) if not isinstance(e,ValueError) else '입력값 또는 응답 형식 확인'
+    if 'IP_FORBIDDEN' in msg:return '허용 IP 불일치 · 핫스팟 공인 IP 확인'
+    if '403' in msg:return msg+' · 요청 거부. 계좌 진단에서 실패 단계를 확인하세요.'
+    return msg
+def keyfile(env):return HOME/(env+'.bin')
+def fresh():return dict(bots={},log=[],daily=1.,guard={})
+def persist(path,data):
+    tmp=path.with_suffix('.tmp')
+    with tmp.open('wb') as f:
+        f.write(json.dumps(data,ensure_ascii=False,allow_nan=False).encode());f.flush();os.fsync(f.fileno())
+    os.replace(tmp,path)
+def valid(c):
+    check(type(c.get('wait',3))==int and 1<=c.get('wait',3)<=10,'진입 대기는 1~10초입니다.')
+    check(re.fullmatch('[A-Z0-9]{1,24}',c['coin']) and c['name'].strip(),'이름과 종목을 확인하세요')
+    check(c['tf'] in intervals and 1<=c['lev']<=10 and 0<c['cap']<=1000000 and 0<value(c,'sl')<.8/c['lev'] and 0<value(c,'tp')<1,'배율·금액·손절·익절 범위를 확인하세요')
+    check(c['fast']<c['mid']<c['slow'] and c['macf']<c['macs'],'단기 < 중기 < 장기 및 MACD 단기 < 장기로 입력하세요')
+    for k in ('L','S'):
+        if c['direction']!=('LS'.index(k)^1)+1:check(c[k],'사용하는 방향별로 한 개 이상의 조건이 필요합니다.')
+    check(c['hold']*60>=intervals[c['tf']],'최대 보유시간은 시간봉 이상으로 입력하세요')
+def configbook(data,c,old=None):
+    valid(c);bots=data['bots'];v=1;group=uuid.uuid4().hex[:10]
+    if old:
+        b=bots[old];check(not b.get('run') and not b.get('pos') and not b.get('leg'),'보유 또는 운영 중에는 변경할 수 없습니다.')
+        if b['c']==c:return old
+        group=b['group'];v=b['v']+1;b['archive']=True
+    i=uuid.uuid4().hex[:12]
+    bots[i]=dict(c=c,v=v,group=group,hist=[],run=False,note='시작 대기',created=now(),archive=False)
+    return i
+def key(b):return b['c']['coin']+'_USDT'
+def title(b):return b['c']['name']+' · v'+str(b['v'])
+def active(b):return b.get('run') or b.get('pos') or b.get('leg')
+def conflict(b,bots,d):
+    for a in bots:
+        if key(a)!=key(b):continue
+        if a.get('pos',{}).get('d')==d or a.get('leg') and a['side']==d:return True
+    return False
+def result(b):return sum(r['net'] for r in b['hist'])
+def reconcile(api,b):
+    l=b['leg'];p=b['pos'];side='long' if p['d']==1 else 'short'
+    rows=api('/position_close',contract=key(b),limit=50)
+    hits=[x for x in rows if x['contract']==key(b) and x['side']==side and abs(float(x.get('first_open_time') or 0)-l['opened'])<=15 and abs(D(x['max_size']))==abs(D(l.get('wantedFilled',l['n']))) and D(x[side+'_price'])==D(l['entry'])]
+    check(len(hits)==1,'Gate 종료 기록 일치 대기 · 신규 진입 차단')
+    x=hits[0];out=float(x['short_price' if side=='long' else 'long_price'])
+    check(out>0 and float(x['time'])>=p['start']-15,'체결 단가·시간 확인 필요')
+    maker=abs(float(l.get('closedTP',0)));volume=abs(float(l.get('wantedFilled',l['n'])))
+    ratio=(volume+maker)/(2*volume)*100 if l.get('strategy')=='maker12' else 0.
+    return dict(**p,maker=ratio,end=int(float(x['time'])),out=out,exit=b.get('cause','Gate 종료 · '+str(x.get('text',''))[:24]),fees=abs(float(x['pnl_fee'])),fund=float(x['pnl_fund']),net=float(x['pnl']))
+from maker import Maker,book
+class Broker(Maker,Bot):
+    def __init__(self,w,b):
+        self.w=w;self.b=b;self.api=w.api;self.contract=key(b);c=b['c'];self.leverage=c['lev']
+        self.stop=D(str(value(c,'sl')));self.target=D(str(value(c,'tp')))
+        self.s={'count':0,'long':{},'short':{}}
+        if b.get('leg'):self.s['long' if b['side']==1 else 'short']=b['leg']
+        self.log=lambda fmt,*args:w.note(b,fmt%args)
+    def save(self,**kw):
+        self.s.update(kw);l=self.s['long' if self.b['side']==1 else 'short']
+        if l:self.b['leg']=l
+        else:self.b.pop('leg',None)
+        self.w.store()
+    def audit(self,ps,orders):
+        allowed=set()
+        for a in self.w.bots.values():
+            if key(a)!=self.contract or not a.get('leg'):continue
+            leg=a['leg'];allowed.update(leg['ids'])
+            check(leg['phase']=='active','미확정 주문이 있습니다. Gate 확인 필요')
+        check(set(orders)==allowed,'기존 조건 주문 또는 보호 주문 변경')
+        for k,p in ps.items():
+            side=1 if k=='long' else -1
+            match=[a for a in self.w.bots.values() if key(a)==self.contract and a.get('leg') and a['side']==side]
+            check(len(match)<=1 and D(p['size'])==(D(match[0]['leg']['n']) if match else 0),'외부 포지션 또는 수량 불일치')
+        allowed_tp={a['leg']['take'].get('id') for a in self.w.bots.values() if key(a)==self.contract and a.get('leg',{}).get('take')}
+        actual=self.api('/orders',contract=self.contract,status='open',limit=100)
+        check({str(x['id']) for x in actual}==allowed_tp and len(actual)<100,'미확인 일반 주문 또는 익절 주문 변경')
+    def open(self,z,cut,amount,meta):
+        w=self.w;b=self.b;c=b['c'];d=z[0];limits(meta,self.contract,c['lev'])
+        ps=positions(self.api,self.contract);self.audit(ps,self.pending())
+        if not all(isolated(p,self.leverage) for p in ps.values()):
+            check(all(not D(p['size']) for p in ps.values()),'보유 중 레버리지 변경 금지')
+            self.api('/dual_comp/positions/'+self.contract+'/leverage','POST',leverage=self.leverage)
+        acc=self.api('/accounts');bal=check_account(acc)
+        check(w.losscheck(float(bal)) and float(bal)>=w.allocated(),'일일 한도 또는 계좌 잔액 확인')
+        m=self.api('/contracts/'+self.contract,public=True);tick=D(m['order_price_round']);px=D(m['last_price'])
+        check(max(abs(float(px)/z[3]-1),abs(float(m['mark_price'])/z[3]-1))<=.002,'종가 이격 0.2% 초과')
+        check(min(self.stop,self.target)*px>=2*tick,'호가 단위 대비 목표폭 부족')
+        bid,ask=book(self.api,self.contract)
+        limit=rounded(bid if d>0 else ask,tick,d<0)
+        check(abs(float(limit)/z[3]-1)<=.002,'최우선 호가 이격 초과')
+        price=max(px,D(limit));mult=D(m['quanto_multiplier'])
+        n=qty(m,D(str(amount))*2,D(acc['available']),price,price*self.stop,self.leverage)
+        check(n>0,'최소 수량 미달 또는 잔액 부족')
+        current=positions(self.api,self.contract);self.audit(current,self.pending())
+        check(all(isolated(p,self.leverage) and D(p['size'])==D(ps[k]['size']) for k,p in current.items()) and 0<=now()-cut<=min(45,intervals[c['tf']]-1),'배율·보유량·신호 시각 재확인 필요')
+        check(not w.cancel.is_set() and (not b['expiry'] or now()<b['expiry']),'진입 중지됨')
+        b.update(side=d,signal=z,unit=float(mult))
+        check(not any(a.get('leg') and (a['leg'].get('phase')!='active' or a.get('errors')) for a in w.bots.values()),'미확정 주문 확인 필요')
+        self.enter(n*d,limit,None,tick)
+        if b.get('leg'):self.rebuild()
+    def rebuild(self):
+        b=self.b;l=b['leg']
+        if 'entry' in l and not b.get('pos'):
+            b['pos']=newpos(b['c'],b['signal'],l['opened'],float(l['entry']),abs(float(l['n']))*b['unit'])
+            b['pos']['contracts']=abs(float(l['n']));b['pos']['order']=l.get('order','');self.save()
+    def monitor(self):
+        b=self.b;self.rebuild();l=b['leg'];name='long' if b['side']==1 else 'short'
+        if l.get('strategy')=='maker12':return self.watch_maker(l,name)
+        p=positions(self.api,self.contract)[name];orders=self.pending()
+        if not D(p['size']):
+            self.clear_flat(l,name,orders);return False
+        check(b.get('pos') and D(p['size'])==D(l['n']) and D(p['entry_price'])==D(l['entry']),'외부 변경 또는 미확정 체결 · Gate 직접 확인')
+        b['pos']['mark']=float(p['mark_price'])
+        if not isolated(p,self.leverage) or not self.protected(name,orders) or l['phase']!='active':
+            self.exit('보호 주문 또는 배율 이상');return False
+        return True
+    def clear_flat(self,l,name,orders):
+        b=self.b
+        for oid in set(l['ids']).intersection(orders):self.api('/price_orders/'+str(int(oid)),'DELETE')
+        check(not set(l['ids']).intersection(self.pending()),'조건 주문 정리 대기')
+        check(b.get('pos'),'주문 결과 미확정 · Gate 주문 내역을 직접 대조하세요')
+        self.w.finish(b,reconcile(self.api,b))
+    def exit(self,msg):
+        b=self.b;name='long' if b['side']==1 else 'short'
+        if b['leg'].get('strategy')=='maker12':
+            if self.current(b['leg'],name):
+                b['cause']=msg;self.w.store();self.flatten(name)
+            return
+        p=positions(self.api,self.contract)[name]
+        check(D(p['size'])==D(b['leg']['n']) and D(p['entry_price'])==D(b['leg']['entry']),'종료 전 수량 불일치')
+        b['cause']=msg;self.w.store();self.flatten(name)
+def diagnosis(api,contract):
+    check(re.fullmatch('[A-Z0-9]{1,24}_USDT',contract),'종목 확인 필요')
+    lines=[stamp(now())+' KST   ·   '+contract+'   ·   읽기 전용']
+    for stage,path,call in [
+        ('계좌 및 양방향 모드','/accounts',lambda:check_account(api('/accounts'))),
+        ('롱·숏 조회','/dual_comp/positions/'+contract,lambda:positions(api,contract)),
+        ('조건 주문 조회','/price_orders',lambda:api('/price_orders',status='open',contract=contract,limit=100)),
+        ('일반 주문 조회','/orders',lambda:api('/orders',status='open',contract=contract))]:
+        try:call()
+        except Exception as exc:
+            lines.append(stage+' 실패 · GET /api/v4/futures/usdt'+path)
+            lines.append(explain(exc))
+            if getattr(exc,'ref',''):lines.append('Gate 요청 ID  '+exc.ref)
+            if '403' in str(exc):lines.append('Gate 고객센터에 위 시각과 경로 및 오류 코드를 전달하세요.')
+            break
+        lines.append(stage+' 성공')
+    else:lines.append('조회 검사 완료 · 주문 권한과 체결은 검사하지 않았습니다.')
+    return '\n'.join(lines)
+class Worker(QObject):
+    posted=Signal(object)
+    def __init__(self,mode):
+        super().__init__();self.mode=mode;self.real=mode!='paper';self.api=Gate('live' if not self.real else mode)
+        self.q=queue.Queue();self.cancel=threading.Event();self.ok=False;self.path=None;self.total=None;self.cache={};self.data=fresh();self.bots=self.data['bots'];self.fatal=False
+    def send(self,*args):
+        if args[0] in ('stop','quit','pause'):self.cancel.set()
+        self.q.put(args)
+    def snapshot(self):
+        self.posted.emit(('view',copy.deepcopy(self.data),self.total,self.ok))
+    def store(self):
+        if not self.path:return
+        try:persist(self.path,self.data)
+        except Exception:
+            self.fatal=True;self.cancel.set();raise RuntimeError('저장 실패 · 즉시 Gate 포지션을 확인하세요')
+    def load(self,uid):
+        path=HOME/(self.mode+'-'+str(int(uid))+'.json')
+        self.data=json.loads(path.read_text(encoding='utf8')) if path.exists() else fresh();self.path=path
+        self.bots=self.data['bots']
+        for b in self.bots.values():
+            b['run']=False;b['watch']=False
+            b['note']='보유분 관리 재개 필요' if active(b) else '정지'
+        self.ok=True
+    def note(self,b,msg):
+        if b and b.get('note')==msg:return
+        if b:b['note']=msg
+        self.data['log'].insert(0,stamp(now(),'%m/%d %H:%M:%S')+'   '+(title(b)+'   ' if b else '')+msg)
+        del self.data['log'][150:]
+    def allocated(self):
+        return sum(b['c']['cap']+max(0,result(b))*b['c']['compound'] for b in self.bots.values() if active(b))
+    def losscheck(self,bal):
+        g=self.data['guard'];t=day(now())
+        if g.get('date')!=t:g.clear();g.update(date=t,bal=bal,cap=max(.01,self.allocated()))
+        if bal<=g['bal']-g['cap']*self.data['daily']/100:g['block']=True
+        return not g.get('block')
+    def finish(self,b,r):
+        b['hist'].append(r);throttle(b['c'],b,r['end'],r['net'])
+        for k in ('leg','pos','signal','cause','closing'):b.pop(k,None)
+        self.note(b,r['exit']+f"  {r['net']:+.5f} USDT");self.store()
+    def command(self,cmd,*args):
+        if cmd=='login':
+            check(not self.ok,'이미 연결됨')
+            pair,remember=args
+            if pair is None:pair=json.loads(protect(keyfile(self.mode).read_bytes(),True))
+            for s in pair:validate(s)
+            check(pair[0]!=pair[1],'키와 시크릿을 구분하세요')
+            a=Gate(self.mode,*pair);acc=a('/accounts');self.total=float(check_account(acc))
+            self.api=a;self.load(acc['user'])
+            if remember:save(keyfile(self.mode),protect(json.dumps(pair).encode()))
+            self.note(None,'계좌 연결 완료 · 신규 진입 꺼짐');return
+        check(self.ok,'계좌 연결 필요')
+        if cmd in ('probe','update'):
+            check(not any(active(b) for b in self.bots.values()),'운영 또는 보유 중입니다. 기존 포지션 관리가 끝난 뒤 사용하세요.')
+            if cmd=='probe':
+                check(self.real,'거래소 연결 전용입니다.')
+                self.posted.emit(('diag',diagnosis(self.api,args[0])))
+            else:self.posted.emit(('ready',args[0]))
+            return
+        if cmd=='new':configbook(self.data,*args)
+        if cmd=='daily':self.data['daily']=args[0];self.note(None,'일일 기준 적용 '+str(args[0])+'%')
+        if cmd=='restore':
+            check(not any(active(b) for b in self.bots.values()),'보유·운영 중 복원 불가')
+            data=json.loads(Path(args[0]).read_text(encoding='utf8'))
+            check(data['source']==self.path.stem,'다른 환경 또는 계좌의 백업입니다.')
+            for b in data['bots'].values():
+                valid(b['c']);check(not active(b),'대기 상태 백업만 복원 가능')
+            persist(self.path.with_suffix('.previous'),self.data)
+            data['guard']=self.data['guard'];self.data=data;self.bots=data['bots']
+        if cmd=='start':
+            before=copy.deepcopy(self.bots)
+            try:self.command('validated_start',*args)
+            except Exception:
+                self.data['bots']=self.bots=before
+                self.note(None,'시작 검증 실패 · 요청한 봇은 시작되지 않았습니다')
+                raise
+        if cmd in ('validated_start','stop','pause','delete','manage'):
+            for i in args[0]:
+                b=self.bots[i];c=b['c']
+                if cmd=='delete':
+                    check(not active(b),'중지하고 포지션 종료 후 삭제하세요');b['archive']=True
+                elif cmd in ('stop','pause'):
+                    b['run']=False
+                    if cmd=='pause':b['watch']=False
+                    self.note(b,'종료 관리 중' if active(b) and b.get('watch') else '정지')
+                elif cmd=='manage':
+                    b.update(run=False,watch=True);self.note(b,'보유분 관리 재개')
+                else:
+                    check(not b['archive'] and not b.get('run') and not active(b),'이미 운영 중이거나 보유분 관리 필요')
+                    valid(c);exp=period(c,now());check(not exp or exp>now(),'종료 시간을 다시 지정하세요')
+                    if self.real:
+                        check(all(a['c']['lev']==c['lev'] for a in self.bots.values() if active(a) and key(a)==key(b)),'같은 종목은 동일 배율만 사용 가능합니다.')
+                        acc=self.api('/accounts');self.total=float(check_account(acc))
+                        check(self.allocated()+c['cap']+max(0,result(b))*c['compound']<=self.total,'합산 운용액이 잔고를 초과합니다.')
+                        br=Broker(self,b);br.audit(positions(self.api,key(b)),br.pending())
+                    b.update(run=True,watch=True,expiry=exp,started=now(),errors=0);self.note(b,'시세 확인 중')
+    def fetch(self,k,fn,ttl):
+        if k not in self.cache or now()-self.cache[k][0]>=ttl:self.cache[k]=(now(),fn())
+        return self.cache[k][1]
+    def cycle(self,b):
+        c=b['c'];coin=key(b);t=now();step=intervals[c['tf']];cut=(t-3)//step*step
+        br=Broker(self,b) if self.real else None
+        if b.get('run') and b['expiry'] and t>=b['expiry']:
+            b['run']=False;self.note(b,'운영 시간 종료')
+            if active(b) and c['finish']:b['closing']=True
+        if b.get('leg') and not br.monitor():return
+        p=b.get('pos')
+        if not p and not b['run']:return
+        if p and br:
+            msg='예약 종료' if b.get('closing') else discretionary(c,p,t,p['mark'])
+            if msg:br.exit(msg);return
+        m=self.fetch(coin,lambda:self.api('/contracts/'+coin,public=True),4)
+        px=float(m['last_price']);mark=float(m['mark_price']);b.update(px=px,seen=t)
+        if p and not br:
+            p['mark']=mark;delta=p['d']*(mark/p['entry']-1)
+            msg='손절' if delta<=-value(c,'sl') else '익절' if delta>=value(c,'tp') else '예약 종료' if b.get('closing') else discretionary(c,p,t,mark)
+            if msg:
+                price=p['entry']*(1+p['d']*value(c,'tp')) if msg=='익절' else px*(1-p['d']*.00025)
+                self.finish(b,settle(p,t,price,msg,maker=.0002));return
+        if b.get('last')==cut:return
+        def candles():
+            rows=sorted(candle(x) for x in self.api('/candlesticks',public=True,interval=c['tf'],contract=coin,limit=510) if int(x['t'])<cut)[-500:]
+            check(len(rows)==500 and all(x[0]==cut-(500-i)*step for i,x in enumerate(rows)),'시세 지연 또는 누락')
+            return rows
+        rows=self.fetch((coin,c['tf'],cut),candles,step)
+        z=list(features(c,rows))[-1][1];d=z[0];b.update(last=cut,rsi=z[1],values=z[5],prices=[[x[0]+step,x[4]] for x in rows[-120:]])
+        if p:
+            msg=discretionary(c,p,t,mark,z)
+            if msg:
+                if br:br.exit(msg)
+                else:self.finish(b,settle(p,t,px*(1-p['d']*.00025),msg,maker=.0002))
+            elif not (b.get('leg',{}).get('strategy')=='maker12' and not b['leg'].get('take')):self.note(b,'보유 중 · 종료 조건 감시')
+            return
+        if not d:
+            reasons=[]
+            for k,tag in [('L','롱'),('S','숏')]:
+                if c['direction']==(2 if k=='L' else 1):continue
+                reasons.append(tag+' '+', '.join(f'{metrics[j]} {z[5][j]:.4g} / {v:g} {ops[o]}' for j,o,v in c[k][:2]))
+            self.note(b,z[4]+' · '+' · '.join(reasons));return
+        b['signals']=b.get('signals',0)+1
+        if cut<b['started'] or now()-cut>45:self.note(b,'시작 전 또는 지연 신호 제외');return
+        if t<b.get('cool',0):self.note(b,'재진입 대기 '+stamp(b['cool'],'%H:%M'));return
+        if conflict(b,self.bots.values(),d):self.note(b,'같은 방향을 다른 봇이 보유');return
+        if c['limit'] and sum(day(r['start'])==day(t) for r in b['hist'])>=c['limit']:self.note(b,'일일 횟수 도달');return
+        net=result(b);amt=c['cap']+min(net,net if c['compound'] else 0.)
+        if amt<=0:self.note(b,'운용금 소진');b['run']=False;return
+        if self.cancel.is_set():return
+        if br:
+            check(not any(x.get('leg') and not x.get('watch') for x in self.bots.values()),'기존 포지션 관리 재개 필요')
+            self.total=float(check_account(self.api('/accounts')))
+            if not self.losscheck(self.total):self.note(b,'일일 손실 한도 도달');return
+            br.open(z,cut,amt,m)
+        else:
+            if not self.losscheck(sum(result(a) for a in self.bots.values())):self.note(b,'일일 손실 한도 도달');return
+            e=px;b['pos']=newpos(c,z,t,e,size(c,net)/e)
+        if b.get('pos'):self.note(b,('롱' if d>0 else '숏')+' 진입 · '+reason(c,z));self.store()
+    def loop(self):
+        if not self.real:
+            try:self.load(0)
+            except Exception:self.fatal=True;self.posted.emit(('error','데이터 읽기 실패 · 원본을 확인하세요'))
+        self.snapshot();due=0
+        while True:
+            try:
+                cmd=self.q.get(timeout=.4)
+                if cmd[0]=='quit':self.posted.emit(('quit',));return
+                if self.fatal:continue
+                self.command(*cmd)
+                if cmd[0] not in ('probe','update'):self.store()
+                self.snapshot()
+            except queue.Empty:pass
+            except Exception as e:
+                self.posted.emit(('error',explain(e)));self.snapshot()
+            if self.fatal or not self.ok or now()<due:continue
+            self.cancel.clear()
+            if not self.q.empty():continue
+            due=now()+6
+            watching=[b for b in self.bots.values() if active(b) and b.get('watch')]
+            if not watching:continue
+            if self.real:
+                try:self.total=float(check_account(self.api('/accounts')));self.losscheck(self.total)
+                except Exception as e:
+                    for b in watching:b['run']=False;self.note(b,explain(e)+' · 신규 진입 정지')
+            else:self.losscheck(sum(result(a) for a in self.bots.values()))
+            for b in sorted(watching,key=lambda x:not bool(x.get('leg'))):
+                if self.cancel.is_set() or self.fatal:break
+                try:self.cycle(b);b['errors']=0
+                except Exception as e:
+                    b['errors']=b.get('errors',0)+1
+                    if b['errors']>=3 or b.get('leg'):b['run']=False
+                    self.note(b,explain(e)+(' · 신규 정지' if not b['run'] else '')+(' · Gate 미체결·보호 주문 즉시 확인' if b.get('leg') else ''))
+            self.cache={k:v for k,v in self.cache.items() if now()-v[0]<120}
+            try:self.store()
+            except Exception as e:self.posted.emit(('error',explain(e)))
+            self.snapshot()

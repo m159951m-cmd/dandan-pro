@@ -1,0 +1,34 @@
+name: Dandan PRO 1.2.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-120.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      FILE: Dandan_PRO_1.2.0_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble and verify Windows archive
+        run: |
+          set -euo pipefail
+          cat package/part.{01..11} > base.zip
+          python3 tools/build120.py versions/1.2.0 base.zip "$FILE"
+          echo "8952b2e61d8cb1d2b9180ba3522e58c8ce424713b3113ddcdc1788c2af355080  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Publish and compare downloaded asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v1.2.0 "$FILE" --target "$GITHUB_SHA" --title "단단 PRO 1.2.0 · 메이커 주문" --notes '신규 진입 및 고정 익절 Post Only. 기본 3초 후 미체결 진입 잔량 취소 요청. 손절·시간·지표 종료는 시장가. 미체결과 취소 지연 위험이 있습니다. 모든 보유분과 주문이 없는 상태에서 백업 후 설치하세요. Windows 실기·거래소 주문 미검증. SHA-256 8952b2e61d8cb1d2b9180ba3522e58c8ce424713b3113ddcdc1788c2af355080' --latest
+          gh release download v1.2.0 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
