@@ -16,13 +16,14 @@ jobs:
       GH_REPO: ${{ github.repository }}
       FILE: Dandan_PRO_1.1.0_Win64.zip
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Assemble and verify original package
         shell: bash
         run: |
           set -euo pipefail
-          for index in {01..11}; do
-            gh api "repos/$GH_REPO/contents/package/part.$index?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw+json" >> "$FILE"
-          done
+          cat package/part.{01..11} > "$FILE"
           echo "4fc5578c9fb31cfff6266ea6cb7772798c30e856704312ba8aa85a06f756dc61  $FILE" | sha256sum --check
           unzip -tq "$FILE"
       - name: Publish and verify release
