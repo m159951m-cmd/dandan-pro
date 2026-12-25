@@ -1,6 +1,8 @@
-# 단단 PRO 1.5.0
+# 단단 PRO 1.5.1
 
-[Windows 64비트 다운로드](https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.0/Dandan_PRO_1.5.0_Win64.zip) · [개인용 Spark 모바일 안내](mobile/README.md)
+[Windows 64비트 다운로드](https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.1/Dandan_PRO_1.5.1_Win64.zip) · [개인용 Spark 모바일 안내](mobile/README.md)
+
+거래소에서 종료된 보유 기록이 남으면 앱을 다시 열어 계좌 연결 전에 업데이트하세요. 새 버전에서 해당 봇을 선택하고 보유 기록 확인을 누르세요. 주문과 취소 없이 조회만 수행합니다.
 
 설정 · 백업에서 모바일 재개를 허용할 수 있습니다. 통계 분석에서 수동·기타를 포함한 승률을 확인하세요.
 
@@ -10,6 +12,6 @@ PC 앱은 파이썬 별도 설치가 필요 없습니다. 기존 버전에서 �
 
 모바일은 프로젝트 소유자 개인 전용입니다. 다른 사용자는 연결하지 마세요. 기기 연결을 사용하지 않으면 모바일로 데이터를 전송하지 않습니다. 원격 중지는 신규 진입만 중지합니다. 알림은 PC 종료·인터넷 장애 시 전송되지 않습니다. 공개 저장소에 키나 계좌 자료를 올리지 마세요.
 
-SHA-256 d6080b3f6304f6255942dfc1d835eff834d1f935264398fe93d6b9b11b0364c8
+SHA-256 1811bd554aba2f425a493ccb4834bca147f8ac96473899dddad5bd9a67acdd76
 
 기존 package 및 Build-ZIP.cmd는 1.1 복원용입니다. 모바일의 이전 functions 폴더는 1.3 전용이며 1.4에서는 배포하지 않습니다.
