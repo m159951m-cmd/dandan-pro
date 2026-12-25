@@ -115,7 +115,7 @@ async function boot(){
    model={online:true,updated:Date.now()/1000,state:{total:246.92,today:2.81,net:16.52,yday:-.8,count:25,wins:16,bots:[{name:'RSI 반등',coin:'BTC',run:true,tf:'3m',lev:5,rsi:34.5,today:2,net:10,count:15,wins:9,cap:50,pos:1,entry:48250,mark:48385,quantity:.004,pnl:.54},{name:'이더리움',coin:'ETH',tf:'5m',lev:5,rsi:56.7,net:6.52,today:.81,count:10,wins:7,cap:100,pnl:0}],history:[{name:'RSI 반등',coin:'BTC',side:1,end:Date.now()/1000,net:2,fee:.12,why:'익절'}]}};
    return render();
  }
- config=await (await fetch('/__/firebase/init.json')).json();config.authDomain=location.hostname;
+ config=await (await fetch('/__/firebase/init.json')).json();
  for(const lib of ['app','auth','firestore'])await new Promise((resolve,reject)=>{const el=document.createElement('script');el.src='https://www.gstatic.com/firebasejs/11.10.0/firebase-'+lib+'-compat.js';el.onload=resolve;el.onerror=reject;document.head.append(el)});
  firebase.initializeApp(config);auth=firebase.auth();db=firebase.firestore();
  registration=navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready);
