@@ -1,0 +1,279 @@
+"""Post-only orders for classic dual mode. No retry of an ambiguous entry."""
+from bot import *
+
+def book(api,contract):
+    ob=api('/order_book',public=True,contract=contract,limit=5)
+    bid,ask=D(ob['bids'][0]['p']),D(ob['asks'][0]['p'])
+    require(0<bid<ask,'호가 조회 확인 필요')
+    return bid,ask
+
+def orderid(o):
+    i=int(o['id']);require(i>0,'주문 ID 오류')
+    return str(i)
+
+def amount(o):return abs(D(o['size']))-abs(D(o['left']))
+
+def verify(o,contract,text,n,price,reduce):
+    require(o.get('contract')==contract and o.get('text')==text and o.get('tif')=='poc'
+            and D(o['size'])==n and D(o['price'])==D(price) and 0<=amount(o)<=abs(n)
+            and o.get('status') in ('open','finished') and
+            o.get('is_reduce_only',o.get('reduce_only',False)) is reduce,'메이커 주문 대조 실패 · Gate 확인')
+    return o
+
+class Maker:
+    def cancel_owned(self,oid,verify_order):
+        path='/orders/'+oid
+        try:o=self.api(path,'DELETE')
+        except Exception:o=self.api(path)
+        verify_order(o)
+        if o['status']!='finished':o=verify_order(self.api(path))
+        require(o['status']=='finished','주문 취소 미확정 · Gate 직접 확인')
+        return o
+
+    def enter(self,n,limit,dist,tick):
+        side=1 if n>0 else -1;name='long' if n>0 else 'short'
+        l=self.s[name];require(not l.get('phase'),'중복 진입 차단')
+        token='t-dp'+uuid.uuid4().hex[:20]
+        l.update(phase='posting',strategy='maker12',ids=[],wanted=str(n),n=str(n),tick=str(tick),
+                 opened=int(time.time()),token=token,limit=limit)
+        if dist:l['second']=str(dist)
+        self.save()
+        self.log('%s 진입 Post Only · 최대 %s초',name,self.b['c'].get('wait',3))
+        deadline=time.monotonic()+self.b['c'].get('wait',3)
+        try:
+            o=self.api('/orders','POST',dict(contract=self.contract,size=format(n,'f'),price=limit,tif='poc',
+                                             reduce_only=False,text=token))
+        except GateFailure as exc:
+            if 'POC_FILL_IMMEDIATELY' in str(exc).upper():
+                l.clear();self.save();self.log('시장가 체결 방지 · 진입 생략');return
+            raise
+        self.resolve_entry(l,name,o,deadline)
+
+    def resolve_entry(self,l,name,o=None,deadline=0):
+        n=D(l['wanted']);token=l['token']
+        def verify_o(x):return verify(x,self.contract,token,n,l['limit'],False)
+        if o is None:o=self.api('/orders/'+l.get('order',token))
+        oid=orderid(o)
+        require(l.get('order',oid)==oid and o.get('text')==token and o.get('contract')==self.contract,'진입 주문 불일치')
+        l['order']=oid
+        try:
+            self.save();verify_o(o)
+            while o['status']=='open' and not amount(o) and time.monotonic()<deadline:
+                if self.w.cancel.wait(min(.45,max(0,deadline-time.monotonic()))):break
+                if self.b.get('expiry') and time.time()>=self.b['expiry']:break
+                o=verify_o(self.api('/orders/'+oid))
+        finally:
+            if o.get('status')!='finished':o=self.cancel_owned(oid,verify_o)
+        self.finish_entry(l,name,verify_o(o))
+
+    def finish_entry(self,l,name,o):
+        require(o['status']=='finished','진입 종료 미확인')
+        d=1 if name=='long' else -1;filled=amount(o)
+        if not filled:
+            require(not D(positions(self.api,self.contract)[name]['size']),'외부 수량 확인')
+            l.clear();self.save();self.log('Post Only 미체결 · 시장가 전환 없음');return
+        p=positions(self.api,self.contract)[name]
+        require(D(p['size'])==d*filled and D(p['entry_price'])==D(l['limit']),'수량·체결가 불일치 · Gate 직접 확인')
+        entry=D(p['entry_price']);tick=D(l['tick'])
+        l.update(phase='protecting',wantedFilled=str(d*filled),entry=str(entry),n=str(d*filled))
+        try:
+            require(isolated(p,self.leverage),'격리 배율 불일치')
+            self.save()
+            sl=rounded(entry*(1-d*self.stop),tick,d>0)
+            require((entry-D(sl))*d>0,'손절 호가 단위 오류')
+            if l.get('second') and filled==abs(D(l['wanted'])):
+                q=D(l['second'])
+                avg=(entry*filled+D(sl)*q)/(filled+q)
+                emergency=rounded(avg*(1-d*self.stop),tick,d>0)
+                require((D(sl)-D(emergency))*d>0,'분할 손절 호가 간격 부족')
+                l['addAt']=sl;sl=emergency
+            l['sl']=sl
+            stop=self.api('/price_orders','POST',trigger(d,sl,True,self.contract))
+            l['ids']=[orderid(stop)]
+            self.save()
+            require(self.has_stop(name,self.pending()),'손절 등록 확인 실패')
+            l['phase']='active';self.save()
+        except Exception:
+            cur=positions(self.api,self.contract)[name]
+            if D(cur['size'])==d*filled and D(cur['entry_price'])==entry:
+                self.b['cause']='손절 등록 실패';self.flatten(name)
+            raise
+        self.rebuild()
+        self.log('메이커 체결 %s계약 · 손절 등록 완료',filled)
+        self.post_tp(name)
+
+    def has_stop(self,name,orders):
+        l=self.s[name]
+        if len(l['ids'])!=1:return False
+        a=orders.get(l['ids'][0],{});initial=a.get('initial',{});t=a.get('trigger',{})
+        return (a.get('order_type')=='close-'+name+'-position' and initial.get('contract')==self.contract
+                and initial.get('auto_size','close_'+name)=='close_'+name and
+                D(t.get('price','0'))==D(l['sl']) and str(t.get('rule'))==('2' if name=='long' else '1')
+                and str(t.get('price_type'))=='1')
+
+    def post_tp(self,name):
+        l=self.s[name];d=1 if name=='long' else -1
+        require(l['phase']=='active' and not l.get('take'),'익절 주문 중복 차단')
+        tick=D(l['tick']);tar=D(l['entry'])*(1+d*self.target)
+        bid,ask=book(self.api,self.contract)
+        price=rounded(max(tar,ask) if d>0 else min(tar,bid),tick,d>0)
+        require(D(price)>0,'익절 호가 오류')
+        p=positions(self.api,self.contract)[name]
+        if not D(p['size']):return
+        require(D(p['size'])==D(l['n']) and D(p['entry_price'])==D(l['entry']),'익절 전 수량 확인')
+        token='t-tp'+uuid.uuid4().hex[:20]
+        l['take']=dict(token=token,price=price);l['attempts']=l.get('attempts',0)+1
+        self.save()
+        try:
+            o=self.api('/orders','POST',dict(contract=self.contract,size=format(-D(l['n']),'f'),price=price,
+                          text=token,reduce_only=True,tif='poc'))
+        except GateFailure as exc:
+            if 'POC_FILL_IMMEDIATELY' in str(exc).upper():
+                l.pop('take');self.save();self.log('익절 Post Only 거절 · 다음 순회에 재확인');return
+            raise
+        self.track_tp(l,o)
+        self.log('익절 Post Only %s · 손절 시장가 %s',price,l['sl']) if l.get('take') else self.log('익절 주문 종료 · 체결 대조 대기')
+
+    def track_tp(self,l,o=None,cancel=False):
+        a=l['take']
+        def check_order(x):
+            verify(x,self.contract,a['token'],-D(l['n']),a['price'],True)
+            require(orderid(x)==a.get('id',orderid(x)),'익절 ID 불일치')
+            return x
+        if o is None:o=self.api('/orders/'+a.get('id',a['token']))
+        check_order(o)
+        if 'id' not in a:a['id']=orderid(o);self.save()
+        if cancel and o['status']=='open':o=self.cancel_owned(a['id'],check_order)
+        if o['status']=='finished':
+            l['closedTP']=str(D(l.get('closedTP','0'))+amount(o))
+            l.pop('take')
+            if amount(o)<abs(D(l['n'])):
+                l['n']=str((abs(D(l['n']))-amount(o))*(1 if D(l['n'])>0 else -1))
+            self.save()
+        return o
+
+    def current(self,l,name):
+        if l.get('take'):self.track_tp(l,cancel=True)
+        p=positions(self.api,self.contract)[name]
+        if not D(p['size']):return False
+        require(abs(D(p['size']))==abs(D(l['wantedFilled']))-D(l.get('closedTP','0')) and
+                D(p['size'])*D(l['n'])>0 and D(p['entry_price'])==D(l['entry']),'종료 전 실제 보유분 대조 실패')
+        return True
+
+    def watch_maker(self,l,name):
+        if l.get('adding'):
+            self.resolve_add(l,name)
+            return False
+        if l['phase']=='posting':
+            self.resolve_entry(l,name)
+            return False
+        self.rebuild()
+        p=positions(self.api,self.contract)[name];orders=self.pending()
+        if not D(p['size']):
+            if l.get('take'):self.track_tp(l,cancel=True)
+            if D(l.get('closedTP','0'))==abs(D(l['wantedFilled'])):self.b['cause']='익절 · 메이커'
+            self.clear_flat(l,name,orders)
+            return False
+        require(D(p['entry_price'])==D(l['entry']) and D(p['size'])*D(l['n'])>0 and
+                abs(D(p['size']))<=abs(D(l['n'])),'외부 수량 변경 · Gate 확인')
+        if l['phase']!='active' or not self.has_stop(name,orders) or not isolated(p,self.leverage):
+            self.exit('손절 보호 또는 배율 이상');return False
+        o=self.track_tp(l) if l.get('take') else None
+        filled=D(l.get('closedTP','0'))
+        if o and o['status']=='open':filled+=amount(o)
+        expected=abs(D(l['wantedFilled']))-filled
+        if abs(D(p['size']))!=expected:
+            p=positions(self.api,self.contract)[name]
+            if not D(p['size']):return False
+            require(abs(D(p['size']))==expected and D(p['size'])*D(l['n'])>0 and D(p['entry_price'])==D(l['entry']),'익절 체결 수량 대조 필요')
+        pos=self.b['pos'];pos['mark']=float(p['mark_price']);pos['remain']=float(expected)*self.b['unit']
+        if l.get('addAt'):
+            d=1 if name=='long' else -1
+            if (D(p['mark_price'])-D(l['addAt']))*d<=0:
+                self.add_once(l,name,d,filled)
+                return False
+        if not l.get('take'):
+            l['n']=str(D(p['size']))
+            if l.get('attempts',0)<3:self.post_tp(name)
+            else:
+                self.b['run']=False
+                self.log('익절 주문 종료 3회 · 손절 유지, 신규 진입 중단 · Gate 확인')
+        return True
+
+    def add_once(self,l,name,d,filled):
+        b=self.b;w=self.w
+        at=l.pop('addAt')
+        self.save()
+        if filled or not b.get('run') or b.get('closing') or w.cancel.is_set():
+            self.exit('분할 중지 · 최초 손절');return
+        if not self.current(l,name):return
+        if D(l.get('closedTP','0')):
+            self.exit('부분 익절 후 최초 손절');return
+        q=D(l['second'])
+        acc=self.api('/accounts')
+        from rules import discretionary
+        p=positions(self.api,self.contract)[name]
+        if not D(p['size']):return
+        mark=D(p['mark_price'])
+        if (not w.losscheck(float(check_account(acc))) or
+            q*D(str(b['unit']))*max(mark,D(at))/self.leverage>D(acc['available']) or
+            discretionary(b['c'],b['pos'],int(time.time()),float(mark)) or
+            not isolated(p,self.leverage) or (mark-D(l['sl']))*d<=0 or (mark-D(at))*d>0):
+            self.exit('분할 조건 미충족 · 최초 손절');return
+        self.audit(positions(self.api,self.contract),self.pending())
+        if not self.has_stop(name,self.pending()) or w.cancel.is_set() or (b.get('expiry') and time.time()>=b['expiry']):
+            self.exit('분할 취소 · 최초 손절');return
+        a=dict(contract=self.contract,size=format(q*d,'f'),price=at,tif='ioc',
+               reduce_only=False,text='t-add'+uuid.uuid4().hex[:20])
+        l['adding']=a;self.save()
+        if w.cancel.is_set():
+            l.pop('adding');self.save();self.exit('분할 취소');return
+        # Persist intent before POST. Never submit the same addition twice.
+        try:o=self.api('/orders','POST',a.copy())
+        except GateFailure as exc:
+            if any(code in str(exc) for code in ('HTTP 400 ','HTTP 422 ')):
+                l.pop('adding');self.save();self.exit('분할 거절 · 최초 손절')
+            raise
+        self.resolve_add(l,name,o)
+
+    def resolve_add(self,l,name,o=None):
+        a=l['adding'];d=1 if name=='long' else -1
+        if o is None:o=self.api('/orders/'+a['text'])
+        require(o.get('text')==a['text'] and o.get('contract')==self.contract and
+                o.get('tif')=='ioc' and D(o['size'])==D(a['size']) and
+                D(o['price'])==D(a['price']) and o.get('status')=='finished' and
+                not o.get('is_reduce_only',o.get('reduce_only',False)) and
+                0<=amount(o)<=abs(D(a['size'])),'분할 주문 미확정 · Gate 확인')
+        q=amount(o);n=D(l['n'])+q*d
+        p=positions(self.api,self.contract)[name]
+        if not D(p['size']):
+            l.pop('adding');self.save();return
+        if q and D(p['size'])==q*d and not self.has_stop(name,self.pending()):
+            self.b['run']=False;self.flatten(name);l.pop('adding');self.save()
+            raise RuntimeError('손절과 추가 체결 겹침 · 잔량 종료, Gate 기록 확인')
+        require(D(p['size'])==n,'분할 체결 수량 확인 필요')
+        if not q:
+            l.pop('adding');self.save();self.exit('추가 미체결 · 최초 손절');return
+        entry=D(p['entry_price']);require(entry>0,'평단 확인 필요')
+        old=l['ids'][0];l.pop('adding')
+        l.update(entry=str(entry),n=str(n),wantedFilled=str(n),attempts=0,added=str(q))
+        qty=float(abs(n))*self.b['unit']
+        self.b['pos'].update(entry=float(entry),qty=qty,remain=qty,contracts=float(abs(n)),best=0.,mark=float(p['mark_price']))
+        l['phase']='protecting';self.save()
+        sl=rounded(entry*(1-d*self.stop),D(l['tick']),d>0)
+        try:
+            require(self.has_stop(name,self.pending()) and isolated(p,self.leverage) and
+                    (D(p['mark_price'])-D(sl))*d>0,'비상 손절 확인 필요')
+            if D(sl)!=D(l['sl']):
+                new=orderid(self.api('/price_orders','POST',trigger(d,sl,True,self.contract)))
+                require(new!=old,'손절 ID 중복')
+                l.update(ids=[new],sl=sl);self.save()
+                require(self.has_stop(name,self.pending()),'새 손절 확인 실패')
+                self.api('/price_orders/'+old,'DELETE')
+                pending=self.pending()
+                require(old not in pending and self.has_stop(name,pending),'이전 손절 확인 필요')
+            l['phase']='active';self.save()
+        except Exception:
+            self.b['run']=False;self.exit('분할 손절 갱신 실패');raise
+        self.log('분할 추가 %s계약 · 평단 %s · 손절 %s',q,entry,sl)
+        self.post_tp(name)
