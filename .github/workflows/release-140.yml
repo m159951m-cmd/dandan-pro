@@ -1,0 +1,38 @@
+name: Dandan PRO 1.4.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-140.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      FILE: Dandan_PRO_1.4.0_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble and verify Windows archive
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz -o go.tgz
+          echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go.tgz" | sha256sum -c -
+          tar xzf go.tgz
+          (cd push && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 ../go/bin/go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o ../versions/1.4.0/notify.exe .)
+          cat package/part.{01..11} > base.zip
+          python3 tools/build140.py versions/1.4.0 base.zip "$FILE"
+          echo "d21d0057d96fd66c6913981cf1d9e670a914956c5fb952be23e35b3ca9c4030e  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Publish and compare downloaded asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v1.4.0 "$FILE" --target "$GITHUB_SHA" --title "단단 PRO 1.4.0 · 무료 Spark 연동" --notes '개인 전용 Spark 버전. 알림은 PC가 실행되고 연결된 동안 지원됩니다. 다른 사용자는 기기를 연결하지 마세요. 안내 https://github.com/m159951m-cmd/dandan-pro/tree/main/mobile · 신규 진입 중지는 보유분 청산이 아닙니다. 모든 보유분과 주문이 없는 상태에서 백업 후 설치하세요. Windows 실기 및 실거래와 Firebase 실수신 미검증. SHA-256 d21d0057d96fd66c6913981cf1d9e670a914956c5fb952be23e35b3ca9c4030e' --latest
+          gh release download v1.4.0 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"

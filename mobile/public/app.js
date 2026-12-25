@@ -11,11 +11,40 @@ const grid=items=>'<div class="grid">'+items.map(([k,v])=>'<div><small>'+k+'</sm
 const paths=['M3 10L12 3L21 10V21H15V14H9V21H3Z','M5 5V19M12 5V19M19 5V19M2 9H8M9 15H15M16 8H22','M4 20V11M12 20V4M20 20V8','M3 7H21M3 17H21M7 4V10M16 14V20'];
 let tab=0,model={},auth,user,config,registration,code='',until=0,busy=false,serial=0,timer;
 function toast(msg){clearTimeout(timer);$('#toast').textContent=msg;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,4500)}
+let db;
+const randomHex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,'0')).join('');
+const now=()=>Math.floor(Date.now()/1000);
 async function api(op,body={}){
- const token=await user.getIdToken();
- const r=await fetch('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
- if(!r.ok)throw Error(({403:'등록된 소유자 Google 계정으로 로그인하세요.',409:'PC 상태와 처리 중인 요청을 확인하세요.',502:'푸시 발송 실패 · 알림을 다시 등록하세요.'})[r.status]||'연결 실패 · 배포 및 네트워크 확인');
- return r.json();
+ const ref=db.doc('relay/main');
+ if(op==='forget')return ref.delete();
+ if(op==='code'){
+  const code=randomHex(8).toUpperCase();
+  await ref.set({code,created:firebase.firestore.FieldValue.serverTimestamp(),pc:'',session:'',state:'',cmd:'',ack:'',stamp:'0',sub:'',test:'',pub:''});
+  return {code};
+ }
+ if(op==='state'){
+  const d=(await ref.get({source:'server'})).data()||{};
+  const c=d.cmd&&JSON.parse(d.cmd),ack=d.ack&&JSON.parse(d.ack),updated=Number(d.stamp||0);
+  const active=c&&c.session===d.session,done=active&&ack?.id===c.id;
+  const expired=active&&!done&&c.expires<=now();
+  if(d.pc){code='';until=0}
+  return {state:d.state?JSON.parse(d.state):null,updated,online:updated>0&&Math.abs(now()-updated)<45,session:d.session,pub:d.pub,
+    pending:active&&!done&&!expired?c.action:null,ack:done?ack:expired?{time:c.expires,message:'요청 만료 · PC 확인 필요'}:null,
+    subscribed:!!d.sub&&JSON.parse(d.sub).endpoint===localStorage.endpoint};
+ }
+ return db.runTransaction(async tx=>{
+   const d=(await tx.get(ref)).data();
+   if(!d?.pc)throw Error('먼저 PC를 연결하세요.');
+   if(op==='unpush'){if(d.sub&&JSON.parse(d.sub).endpoint===localStorage.endpoint)tx.update(ref,{sub:'',test:''});return}
+   if(!model.session||model.session!==d.session||Math.abs(now()-Number(d.stamp))>=45)throw Error('PC 수신 상태를 확인하세요.');
+   if(op==='command'){
+    const old=d.cmd&&JSON.parse(d.cmd);
+    if(old&&old.session===d.session&&old.expires>now()&&(!d.ack||JSON.parse(d.ack).id!==old.id)&&!(old.action==='start'&&body.action!=='start'))throw Error('이전 요청이 처리 중입니다.');
+    tx.update(ref,{cmd:JSON.stringify({...body,id:randomHex(16),expires:now()+50}),ack:''});return
+   }
+   if(op==='push')tx.update(ref,{sub:JSON.stringify(body),test:String(now())});
+   if(op==='test')tx.update(ref,{test:String(now())});
+ });
 }
 function render(){
  const m=model,s=m.state,bots=s?.bots||[],live=m.online&&!m.error,mode=({paper:'모의',live:'실거래',testnet:'테스트넷'})[s?.mode]||'';
@@ -26,8 +55,8 @@ function render(){
  if(s&&!live)h+='<div class="notice">지난 기록입니다. 거래소에서 보유분과 주문을 확인하세요.</div>';
  if(m.pending||m.ack)h+='<div class="notice">'+(m.pending?'PC 처리 대기 중'+(m.pending==='start'?' · PC에서 승인하세요':''):time(m.ack.time)+' '+esc(m.ack.message))+'</div>';
  if(tab===3){
-  h+=card('<h2>휴대폰 알림</h2><p>진입 · 종료 · 오류 · 정지 · PC 응답 없음 · 일일 결산</p>'+ (m.subscribed?btn('test','테스트 알림 보내기','primary')+btn('off','알림 끄기'):btn('push','이 기기에서 알림 받기','primary'))+'<p>한 대만 등록됩니다. 다른 휴대폰 등록 시 이전 알림이 해제됩니다.</p>');
-  h+=card('<h2>PC 연결</h2><small>프로젝트 ID</small><br><code>'+esc(config?.projectId||'demo-project')+'</code><p>PC 설정 · 백업 → 휴대폰 연결에 프로젝트 ID와 아래 코드를 입력하세요. 재연결 시 기존 PC를 교체합니다.</p>'+(until>Date.now()?'<code>'+code+'</code><p>발급 후 5분 이내 한 번만 사용</p>':'')+btn('code','PC 연결 코드 발급'));
+  h+=card('<h2>휴대폰 알림</h2><p>진입 · 종료 · 오류 · 정지 · 일일 결산<br>PC가 켜져 있고 인터넷에 연결된 동안 발송됩니다.</p>'+ (m.subscribed?btn('test','테스트 알림 보내기','primary')+btn('off','알림 끄기'):btn('push','이 기기에서 알림 받기','primary',!live))+'<p>한 대만 등록됩니다. 다른 휴대폰 등록 시 이전 알림이 해제됩니다.</p>');
+  h+=card('<h2>PC 연결</h2><small>프로젝트 ID</small><br><code>'+esc(config?.projectId||'demo-project')+'</code><p>PC 설정 · 백업 → 휴대폰 연결에 프로젝트 ID와 아래 코드를 입력하세요. 코드를 새로 발급하면 이전 연결과 알림 등록은 해제됩니다.</p>'+(until>Date.now()?'<code>'+code+'</code><p>발급 후 5분 이내 한 번만 사용</p>':'')+btn('code','PC 연결 코드 발급'));
   h+=card('<h2>계정 관리</h2><p>'+esc(user?.email||'미리보기')+'</p>'+btn('logout','로그아웃')+btn('forget','서버 연결 및 거래 요약 삭제','stop')+'<p>연결 해제나 로그아웃으로 PC 봇이 중지되지는 않습니다.</p>');
  }else if(!s)h+=card('<h2>첫 PC 연결을 기다리고 있어요</h2><p>먼저 설정에서 연결 코드를 받으세요.</p>'+btn('tab3','기기 설정 열기','primary'));
  else if(tab===0){
@@ -44,8 +73,8 @@ function render(){
 async function refresh(){
  if(!user||demo)return;
  const n=++serial;
- try{const m=await api('state',{tokenHash:localStorage.tokenHash||''});if(n!==serial)return;model=m}
- catch(e){if(n!==serial)return;model.error=e.message;model.online=false}
+ try{const m=await api('state');if(n!==serial)return;model=m}
+ catch(e){if(n!==serial)return;model.error=e.code==="permission-denied"?"소유자 Google 계정과 서버 권한을 확인하세요.":e.message;model.online=false}
  render();
 }
 document.addEventListener('click',async e=>{
@@ -59,16 +88,20 @@ document.addEventListener('click',async e=>{
      if(a==='forget'&&!confirm('PC 연결과 서버의 거래 요약, 알림 등록을 삭제할까요? PC의 거래는 계속됩니다.'))return;
      if(a==='forget')await api(a);
      else if(model.subscribed||a==='off')await api('unpush');
-     if(localStorage.tokenHash)await firebase.messaging().deleteToken().catch(()=>{});
-     localStorage.removeItem('tokenHash');code='';until=0;
+     if(localStorage.endpoint)await (await registration).pushManager.getSubscription().then(x=>x?.unsubscribe()).catch(()=>{});
+     localStorage.removeItem('endpoint');code='';until=0;
      if(a==='logout')return await auth.signOut();
    }else if(a==='push'){
      if(!('Notification'in window)||await Notification.requestPermission()!=='granted')throw Error('Chrome 사이트 설정에서 알림을 허용하세요.');
-     const token=await firebase.messaging().getToken({vapidKey:config.vapid,serviceWorkerRegistration:await registration});
-     localStorage.tokenHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),x=>x.toString(16).padStart(2,'0')).join('');
-     await api('push',{token});toast('테스트 알림을 보냈습니다.');
-   }else if(a==='test'){await api('test');toast('테스트 알림을 보냈습니다.')}
-   else if(a==='code'){code=(await api('code')).code.match(/.{4}/g).join('-');until=Date.now()+300000}
+     const pm=(await registration).pushManager;
+     const prev=await pm.getSubscription();if(prev)await prev.unsubscribe();
+     const key=Uint8Array.from(atob(model.pub.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+     const sub=await pm.subscribe({userVisibleOnly:true,applicationServerKey:key});
+     if(!sub.endpoint.startsWith('https://fcm.googleapis.com/'))throw Error('갤럭시 Chrome에서 사용하세요.');
+     localStorage.endpoint=sub.endpoint;
+     await api('push',sub.toJSON());toast('PC에 테스트 알림을 요청했습니다.');
+   }else if(a==='test'){await api('test');toast('PC에 테스트 알림을 요청했습니다.')}
+   else if(a==='code'){if(!confirm('새 연결 코드를 발급할까요? 기존 기기와 알림 연결이 해제됩니다.'))return;code=(await api('code')).code.match(/.{4}/g).join('-');until=Date.now()+300000}
    else{
      const [action,bot='*']=a.split(':');
      if(!confirm(action==='start'?'PC에 시작 승인 요청을 보낼까요?':'신규 진입을 중지할까요? 보유 포지션은 청산되지 않습니다.'))return;
@@ -82,9 +115,9 @@ async function boot(){
    model={online:true,updated:Date.now()/1000,state:{total:246.92,today:2.81,net:16.52,yday:-.8,count:25,wins:16,bots:[{name:'RSI 반등',coin:'BTC',run:true,tf:'3m',lev:5,rsi:34.5,today:2,net:10,count:15,wins:9,cap:50,pos:1,entry:48250,mark:48385,quantity:.004,pnl:.54},{name:'이더리움',coin:'ETH',tf:'5m',lev:5,rsi:56.7,net:6.52,today:.81,count:10,wins:7,cap:100,pnl:0}],history:[{name:'RSI 반등',coin:'BTC',side:1,end:Date.now()/1000,net:2,fee:.12,why:'익절'}]}};
    return render();
  }
- config=await (await fetch('/__/firebase/init.json')).json();config.vapid=(await (await fetch('/config.json')).json()).vapid;
- for(const lib of ['app','auth','messaging'])await new Promise((resolve,reject)=>{const el=document.createElement('script');el.src='https://www.gstatic.com/firebasejs/11.10.0/firebase-'+lib+'-compat.js';el.onload=resolve;el.onerror=reject;document.head.append(el)});
- firebase.initializeApp(config);auth=firebase.auth();
+ config=await (await fetch('/__/firebase/init.json')).json();config.authDomain=location.hostname;
+ for(const lib of ['app','auth','firestore'])await new Promise((resolve,reject)=>{const el=document.createElement('script');el.src='https://www.gstatic.com/firebasejs/11.10.0/firebase-'+lib+'-compat.js';el.onload=resolve;el.onerror=reject;document.head.append(el)});
+ firebase.initializeApp(config);auth=firebase.auth();db=firebase.firestore();
  registration=navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready);
  auth.onAuthStateChanged(u=>{
    serial++;user=u;model={};tab=0;
