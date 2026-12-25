@@ -1,0 +1,38 @@
+name: Dandan PRO 1.5.8
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-158.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      FILE: Dandan_PRO_1.5.8_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble and verify Windows archive
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz -o go.tgz
+          echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go.tgz" | sha256sum -c -
+          tar xzf go.tgz
+          (cd push && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 ../go/bin/go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o ../versions/1.5.8/notify.exe .)
+          cat package/part.{01..11} > base.zip
+          python3 tools/build140.py versions/1.5.8 base.zip "$FILE"
+          echo "7faa1504075be5aefeb08ff1f26b808a2bb611e02830255cba11f4ac86720d0f  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Publish and compare downloaded asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v1.5.8 "$FILE" --target "$GITHUB_SHA" --title "단단 PRO 1.5.8 · 패트릭 박스 전략 3종" --notes '5분·15분봉 박스권, 돌파 리테스트, 가짜 돌파 반전. 독립 구현. Gate 봉별 테이커 차이 사용, 백테스트는 델타 제외. 실거래 미검증. SHA-256 7faa1504075be5aefeb08ff1f26b808a2bb611e02830255cba11f4ac86720d0f' --latest
+          gh release download v1.5.8 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
