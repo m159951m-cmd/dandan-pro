@@ -39,7 +39,7 @@ async function api(op,body={}){
    if(!model.session||model.session!==d.session||Math.abs(now()-Number(d.stamp))>=45)throw Error('PC 수신 상태를 확인하세요.');
    if(op==='command'){
     const old=d.cmd&&JSON.parse(d.cmd);
-    if(old&&old.session===d.session&&old.expires>now()&&(!d.ack||JSON.parse(d.ack).id!==old.id)&&!(old.action==='start'&&body.action!=='start'))throw Error('이전 요청이 처리 중입니다.');
+    if(old&&old.session===d.session&&old.expires>now()&&(!d.ack||JSON.parse(d.ack).id!==old.id)&&!(['start','resume'].includes(old.action)&&['stop','stopAll'].includes(body.action)))throw Error('이전 요청이 처리 중입니다.');
     tx.update(ref,{cmd:JSON.stringify({...body,id:randomHex(16),expires:now()+50}),ack:''});return
    }
    if(op==='push')tx.update(ref,{sub:JSON.stringify(body),test:String(now())});
@@ -60,13 +60,13 @@ function render(){
   h+=card('<h2>계정 관리</h2><p>'+esc(user?.email||'미리보기')+'</p>'+btn('logout','로그아웃')+btn('forget','서버 연결 및 거래 요약 삭제','stop')+'<p>연결 해제나 로그아웃으로 PC 봇이 중지되지는 않습니다.</p>');
  }else if(!s)h+=card('<h2>첫 PC 연결을 기다리고 있어요</h2><p>먼저 설정에서 연결 코드를 받으세요.</p>'+btn('tab3','기기 설정 열기','primary'));
  else if(tab===0){
-  h+=`<section class="hero"><small>최근 계좌 잔고 · USDT</small><h1>${fmt(s.total)}</h1><div class="line"><div><small>오늘 실현손익</small><br><strong>${value(s.today)}</strong></div><div><small>미실현손익</small><br><strong>${value(bots.reduce((a,b)=>a+b.pnl,0))}</strong></div></div></section>`;
-  h+=card('<h2>거래 성과</h2>'+grid([['누적 순손익',value(s.net)],['승률 · '+fmt(s.count)+'건',pct(s.wins,s.count)],['어제 순손익',value(s.yday)],['감시 중',bots.filter(b=>b.run).length+' / '+bots.length]])+'<p>한국 시간 기준 · 종료된 거래만 집계</p>');
+  h+=`<section class="hero"><small>최근 계좌 잔고 · USDT</small><h1>${fmt(s.total)}</h1><div class="line"><div><small>봇 오늘 실현손익</small><br><strong>${value(s.today)}</strong></div><div><small>미실현손익</small><br><strong>${value(bots.reduce((a,b)=>a+b.pnl,0))}</strong></div></div></section>`;
+  h+=card('<h2>거래 성과</h2>'+grid([['봇 누적 순손익',value(s.net)],['전체 승률 · '+fmt(s.count)+'건',pct(s.wins,s.count)],['봇 어제 순손익',value(s.yday)],['감시 중',bots.filter(b=>b.run).length+' / '+bots.length]])+(s.botCount!=null?'<div class="item">'+grid([['봇 승률 · '+s.botCount+'건',pct(s.botWins,s.botCount)],['수동·기타 · '+s.otherCount+'건',pct(s.otherWins,s.otherCount)]])+'</div><p>'+(s.closedError?'계좌 내역 확인 필요 · 이전 기록 표시':s.closedAt?'계좌 내역 '+time(s.closedAt)+' KST':'계좌 종료 내역 대기')+'</p><p>전체 승률은 봇과 수동·기타 합산입니다. 수동·기타에는 다른 앱의 거래도 포함될 수 있습니다.</p>':'')+'<p>한국 시간 기준 · 종료된 거래만 집계</p>');
   h+=card('<h2>내 봇</h2>'+bots.map(b=>`<div class="item"><div class="line"><b>${esc(b.name)}</b>${value(b.pnl)}</div><small>${esc(b.coin)} · ${b.run?'감시 중':'신규 진입 꺼짐'} · ${b.pos?b.pos>0?'롱':'숏':'보유 없음'}</small> <small class="warn">${esc(b.issue)}</small></div>`).join('')+btn('tab1','봇별 관리 열기'));
-  h+=btn('stopAll','전체 신규 진입 중지','stop',!live||!bots.some(b=>b.run)||m.pending&&m.pending!=='start');
+  h+=btn('stopAll','전체 신규 진입 중지','stop',!live||(!bots.some(b=>b.run)&&!['start','resume'].includes(m.pending))||m.pending&&!['start','resume'].includes(m.pending));
  }else if(tab===1){
-  h+='<h2>내 봇</h2><p>중지는 신규 진입만 차단합니다. 기존 주문과 포지션은 거래소에서 확인하세요.</p>';
-  h+=bots.map(b=>card(`<h3>${esc(b.name)} · ${esc(b.coin)}</h3><p>${esc(b.tf)} · ${fmt(b.lev)}배 · RSI ${fmt(b.rsi)} · ${b.run?'감시 중':'정지'}</p><p class="warn">${esc(b.issue)}</p>`+grid([['오늘 순손익',value(b.today)],['누적 순손익',value(b.net)],['승률 · '+fmt(b.count)+'건',pct(b.wins,b.count)],['기준액 대비 누적',pct(b.net,b.cap)]])+ (b.pos?`<div class="item">${b.pos>0?'롱':'숏'} ${fmt(b.quantity)} · 미실현 ${value(b.pnl)}<br><small>진입가 ${fmt(b.entry)} · 표시가 ${fmt(b.mark)}</small></div>`:'')+btn((b.run?'stop:':'start:')+b.id,b.run?'신규 진입 중지':'시작 요청 · PC 승인 필요',b.run?'stop':'',!live||m.pending&&!(m.pending==='start'&&b.run)))).join('')||card('PC에서 봇을 추가하세요.');
+  h+='<h2>내 봇</h2><p>'+(s.resume?'모바일 재개 허용됨 · 이전에 가동한 봇만 바로 재개할 수 있습니다.':'PC 1.5.0 이상에서 설정 · 백업 → 모바일 재개 허용을 켜세요.')+'</p><p>중지는 신규 진입만 차단합니다. 기존 주문과 포지션은 거래소에서 확인하세요.</p>';
+  h+=bots.map(b=>card(`<h3>${esc(b.name)} · ${esc(b.coin)}</h3><p>${esc(b.tf)} · ${fmt(b.lev)}배 · RSI ${fmt(b.rsi)} · ${b.run?'감시 중':'정지'}</p><p class="warn">${esc(b.issue)}</p>`+grid([['오늘 순손익',value(b.today)],['누적 순손익',value(b.net)],['승률 · '+fmt(b.count)+'건',pct(b.wins,b.count)],['기준액 대비 누적',pct(b.net,b.cap)]])+ (b.pos?`<div class="item">${b.pos>0?'롱':'숏'} ${fmt(b.quantity)} · 미실현 ${value(b.pnl)}<br><small>진입가 ${fmt(b.entry)} · 표시가 ${fmt(b.mark)}</small></div>`:'')+btn((b.run?'stop:':s.resume&&b.canResume?'resume:':'start:')+b.id,b.run?'신규 진입 중지':s.resume&&b.canResume?'모바일에서 재개':'시작 요청 · PC 승인 필요',b.run?'stop':'',!live||m.pending&&!(['start','resume'].includes(m.pending)&&b.run)))).join('')||card('PC에서 봇을 추가하세요.');
  }else h+=card('<h2>최근 종료 거래</h2><p>최대 12건 · USDT</p>'+(s.history.map(r=>`<div class="item"><div class="line"><b>${esc(r.coin)} ${r.side>0?'롱':'숏'} · ${esc(r.why)}</b>${value(r.net)}</div><small>${esc(r.name)} · 수수료 ${fmt(r.fee)}<br>${time(r.end)} KST</small></div>`).join('')||'종료된 거래가 없습니다.'));
  app.innerHTML=h;
 }
@@ -104,8 +104,16 @@ document.addEventListener('click',async e=>{
    else if(a==='code'){if(!confirm('새 연결 코드를 발급할까요? 기존 기기와 알림 연결이 해제됩니다.'))return;code=(await api('code')).code.match(/.{4}/g).join('-');until=Date.now()+300000}
    else{
      const [action,bot='*']=a.split(':');
-     if(!confirm(action==='start'?'PC에 시작 승인 요청을 보낼까요?':'신규 진입을 중지할까요? 보유 포지션은 청산되지 않습니다.'))return;
-     await api('command',{action,bot,session:model.session});toast('요청 접수 · PC 확인 대기');
+     const request={action,bot,session:model.session};
+     if(action==='resume'){
+       const b=model.state?.bots.find(x=>x.id===bot),mode=model.state?.mode;
+       if(!model.online||!model.state?.resume||!b?.canResume||b.run)throw Error('PC 상태 또는 재개 권한을 확인하세요.');
+       Object.assign(request,{mode,coin:b.coin,cap:b.cap,lev:b.lev});
+       const message=[({live:'실거래',paper:'모의매매',testnet:'테스트넷'})[mode]+' · '+b.name,b.coin+' '+b.tf+' · '+b.lev+'배 · 기준액 '+b.cap+' USDT','PC 승인 없이 재개하며 신호에 따라 주문합니다.'].join('\n');
+       if(mode==='live'){if(prompt(message+'\n실제 자금으로 거래합니다. LIVE를 입력하세요.')!=='LIVE')return}
+       else if(!confirm(message))return;
+     }else if(!confirm(action==='start'?'PC에 시작 승인 요청을 보낼까요?':'신규 진입을 중지할까요? 보유 포지션은 청산되지 않습니다.'))return;
+     await api('command',request);toast('요청 접수 · PC 확인 대기');
    }
    await refresh();
  }catch(e){toast(e.message)}finally{busy=false}
