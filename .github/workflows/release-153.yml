@@ -1,0 +1,38 @@
+name: Dandan PRO 1.5.3
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-153.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      FILE: Dandan_PRO_1.5.3_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble and verify Windows archive
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz -o go.tgz
+          echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go.tgz" | sha256sum -c -
+          tar xzf go.tgz
+          (cd push && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 ../go/bin/go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o ../versions/1.5.3/notify.exe .)
+          cat package/part.{01..11} > base.zip
+          python3 tools/build140.py versions/1.5.3 base.zip "$FILE"
+          echo "0409f4c89674ec43b0e5a5fa4659efde2d3bec8c2469e002906f21b781c9050c  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Publish and compare downloaded asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v1.5.3 "$FILE" --target "$GITHUB_SHA" --title "단단 PRO 1.5.3 · 증거금 여유 비율 제거" --notes '20% 여유 조건을 제거합니다. 사용 가능 증거금 부족 시에는 진입하지 않습니다. 기존 봇 기준액 확인 필요. SHA-256 0409f4c89674ec43b0e5a5fa4659efde2d3bec8c2469e002906f21b781c9050c' --latest
+          gh release download v1.5.3 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
