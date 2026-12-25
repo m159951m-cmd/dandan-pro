@@ -14,3 +14,7 @@ SHA-256
 ```
 4fc5578c9fb31cfff6266ea6cb7772798c30e856704312ba8aa85a06f756dc61
 ```
+
+## 원본 ZIP 복원
+
+릴리스 첨부 파일을 받기 어려운 경우 이 저장소의 Code → Download ZIP으로 전체를 내려받고 먼저 압축을 모두 풉니다. Windows에서 `Build-ZIP.cmd`를 실행하면 package 폴더의 11개 조각을 하나로 합친 뒤 원본과 SHA-256을 대조합니다. Verified 문구를 확인하고 생성된 ZIP의 압축을 풀어 사용하세요.
