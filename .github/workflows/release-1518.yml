@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.18
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1518.yml', 'versions/1.5.18/updates.py', 'tools/build1518.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.18_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.17/Dandan_PRO_1.5.17_Win64.zip -o base.zip
+          python3 tools/build1518.py versions/1.5.18 base.zip "$FILE"
+          echo "6c03e0587840eb548e64dee2593ebe63c52c9f34f33b1d75901b6a0bbd55f52c  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.18 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.18 · 일일 한도 계산 및 재검사" --notes "감시·보유 봇 기준액 합산, 잔고 감소 또는 봇 실현손익 선택, 남은 한도 표시. 적용 시 현재 한도 미만이면 차단 해제. 실거래 미검증. SHA-256 $sha"
+          gh release download v1.5.18 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.18 --draft=false --latest
