@@ -1,0 +1,35 @@
+name: Dandan PRO 1.5.16
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1516.yml', 'versions/1.5.16/updates.py', 'tools/build1516.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.16_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.9/Dandan_PRO_1.5.9_Win64.zip -o base.zip
+          python3 tools/build1516.py versions/1.5.16 base.zip "$FILE"
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.16 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.16 · 복리 손익 버전 합산" --notes "복리 설정이 켜진 봇은 같은 봇의 이전 버전에서 발생한 누적 실현손익을 다음 진입 기준액에 포함합니다. 예: 기준액 50 USDT + 누적손익 1 USDT = 다음 기준액 51 USDT. 복리 설정이 꺼져 있으면 기준액을 유지합니다. 같은 봇의 누적%와 거래 수도 이전 버전을 합산 표시합니다. CRSI 익절 설정은 유지됩니다. SHA-256 $sha"
+          gh release download v1.5.16 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.16 --draft=false --latest
