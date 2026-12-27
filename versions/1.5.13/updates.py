@@ -69,57 +69,66 @@ def run_update(repo,root,info):
 
 def desktop_link(folder, tag, desktop=None):
     """Create or retarget only our shortcut. Never execute the target."""
-    import subprocess
+    import ctypes as ct, uuid
+    from ctypes import wintypes as wt
     root=Path(folder).resolve()
-    ensure((root/'Dandan.exe').is_file() and (root/'gui.py').is_file() and (root/'runtime/pythonw.exe').is_file(),'설치 폴더 확인 필요')
-    version(tag)
-    env=dict(os.environ,DD_ROOT=str(root),DD_VERSION=tag.lstrip('v'),DD_DESKTOP=str(desktop or ''))
-    script=r"""
-$ErrorActionPreference='Stop'
-$dir=$env:DD_DESKTOP
-if (!$dir) { $dir=[Environment]::GetFolderPath('DesktopDirectory') }
-if (!$dir -or !(Test-Path -LiteralPath $dir -PathType Container)) { exit 2 }
-$name=([string][char]0xB2E8)+[char]0xB2E8+' PRO.lnk'
-$link=Join-Path $dir $name
-$exe=Join-Path $env:DD_ROOT 'Dandan.exe'
-function Test-Target([string]$path) {
-    if ($path -eq $exe) { return $true }
-    if (!$path -or !(Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
-    return ((Get-Item -LiteralPath $path).FullName -eq (Get-Item -LiteralPath $exe).FullName)
-}
-$shell=New-Object -ComObject WScript.Shell
-$exists=Test-Path -LiteralPath $link
-if ($exists) {
-    $old=$shell.CreateShortcut($link)
-    if ($old.Description -notmatch '^Dandan PRO managed ([0-9]+[.][0-9]+[.][0-9]+)$') { exit 3 }
-    $v=[version]$Matches[1]
-    if ($v -gt [version]$env:DD_VERSION -and (Test-Path -LiteralPath $old.TargetPath)) { exit 4 }
-    if ($old.TargetPath -eq $exe -and !$old.Arguments -and $v -eq [version]$env:DD_VERSION) { exit 0 }
-}
-$tmp=Join-Path $dir ([guid]::NewGuid().ToString()+'.lnk')
-try {
-    $s=$shell.CreateShortcut($tmp)
-    $s.TargetPath=$exe
-    $s.WorkingDirectory=$env:DD_ROOT
-    $s.Description='Dandan PRO managed '+$env:DD_VERSION
-    $s.IconLocation=$exe+',0'
-    $s.Save()
-    $saved=$shell.CreateShortcut($tmp)
-    if (!(Test-Target $saved.TargetPath)) { [Console]::Error.WriteLine('Target: '+$saved.TargetPath+' expected '+$exe); exit 5 }
-    if ($exists) { [IO.File]::Replace($tmp,$link,($tmp+'.bak')); [IO.File]::Delete($tmp+'.bak') }
-    else { [IO.File]::Move($tmp,$link) }
-    $saved=$shell.CreateShortcut($link)
-    if (!(Test-Target $saved.TargetPath)) { exit 6 }
-} finally {
-    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
-}
-"""
-    exe=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
-    result=subprocess.run([str(exe),'-NoProfile','-NonInteractive','-Command',script],env=env,
-        creationflags=subprocess.CREATE_NO_WINDOW,timeout=12,stdout=subprocess.DEVNULL,stderr=None if desktop is not None else subprocess.DEVNULL)
-    if result.returncode==3:raise RuntimeError('같은 이름의 다른 바로가기가 있습니다. 이름을 바꾼 후 다시 시도하세요.')
-    if result.returncode==4:return '더 최신 버전의 바탕화면 바로가기를 유지했습니다.'
-    ensure(result.returncode==0,'바탕화면 쓰기 권한 및 Windows 바로가기 설정을 확인하세요. 코드 %s'%result.returncode)
+    target=root/'Dandan.exe'
+    ensure(target.is_file() and (root/'gui.py').is_file() and (root/'runtime/pythonw.exe').is_file(),'설치 폴더 확인 필요')
+    ver=version(tag)
+    ole=ct.OleDLL('ole32')
+    if desktop is None:
+        buf=ct.create_unicode_buffer(260)
+        ensure(ct.windll.shell32.SHGetFolderPathW(None,16,None,0,buf)==0 and buf.value,'바탕화면 경로 확인 필요')
+        desktop=Path(buf.value)
+    link=desktop/'단단 PRO.lnk'
+    temp=desktop/(uuid.uuid4().hex+'.lnk')
+    ptr=ct.c_void_p
+    def guid(value):return ct.create_string_buffer(uuid.UUID(value).bytes_le)
+    def call(obj,index,types,*args):
+        address=ct.cast(obj,ct.POINTER(ct.POINTER(ptr)))[0][index]
+        return ct.WINFUNCTYPE(ct.HRESULT,ptr,*types)(address)(obj,*args)
+    def access(path,write=False):
+        obj=ptr();file=ptr()
+        ole.CoCreateInstance(guid('00021401-0000-0000-C000-000000000046'),None,1,
+            guid('000214F9-0000-0000-C000-000000000046'),ct.byref(obj))
+        try:
+            call(obj,0,[ptr,ptr],guid('0000010b-0000-0000-C000-000000000046'),ct.byref(file))
+            if write:
+                for idx,value in [(20,str(target)),(9,str(root)),(7,'Dandan PRO managed '+tag.lstrip('v'))]:
+                    call(obj,idx,[wt.LPCWSTR],value)
+                call(file,6,[wt.LPCWSTR,wt.BOOL],str(path),True)
+            else:
+                call(file,5,[wt.LPCWSTR,wt.DWORD],str(path),0)
+                buf=ct.create_unicode_buffer(32768)
+                call(obj,3,[wt.LPWSTR,ct.c_int,ptr,wt.DWORD],buf,len(buf),None,4)
+                dest=buf.value
+                call(obj,6,[wt.LPWSTR,ct.c_int],buf,len(buf))
+                return dest,buf.value
+        finally:
+            for x in (file,obj):
+                if x:
+                    addr=ct.cast(x,ct.POINTER(ct.POINTER(ptr)))[0][2]
+                    ct.WINFUNCTYPE(wt.ULONG,ptr)(addr)(x)
+    initialized=False
+    try:
+        try:ole.CoInitializeEx(None,2);initialized=True
+        except OSError as exc:
+            if exc.winerror!=-2147417850:raise
+        existing=link.exists()
+        if existing:
+            try:dest,desc=access(link)
+            except OSError:dest,desc='',''
+            match=re.fullmatch(r'Dandan PRO managed (\d+\.\d+\.\d+)',desc)
+            ensure(match and not link.is_symlink(),'같은 이름의 다른 바로가기가 있습니다. 이름을 바꾼 후 다시 시도하세요.')
+            if version(match[1])>ver and Path(dest).is_file():return '더 최신 버전의 바탕화면 바로가기를 유지했습니다.'
+        access(temp,True)
+        ensure(Path(access(temp)[0])==target,'바로가기 대상 확인 실패')
+        if existing:os.replace(temp,link)
+        else:os.rename(temp,link)
+        ensure(Path(access(link)[0])==target,'바로가기 대상 확인 실패')
+    finally:
+        if initialized:ole.CoUninitialize()
+        temp.unlink(missing_ok=True)
     return '바탕화면 단단 PRO 바로가기 연결 완료 · v'+tag.lstrip('v')
 
 def shortcut_status(folder,tag):
