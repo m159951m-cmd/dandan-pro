@@ -1,0 +1,35 @@
+name: Dandan PRO 1.5.12
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1512.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.12_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify against tested contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.9/Dandan_PRO_1.5.9_Win64.zip -o base.zip
+          python3 tools/build1512.py versions/1.5.12 base.zip "$FILE"
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.12 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.12 · CRSI 실시간 70/30" --notes "실거래 지원. 기존 봇 유지. 새 봇에서 CRSI 실시간 70/30 선택. 진행 중인 3분봉 기준, 시작 즉시 주문 가능. 봉당 최대 1회 시도, 체결 보장 없음. Gate 지표 일치 여부 미검증. Windows 실환경과 실제 주문 미검증. 포지션과 주문이 없을 때 백업 후 업데이트하세요. SHA-256 $sha"
+          gh release download v1.5.12 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.12 --draft=false --latest
