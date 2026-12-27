@@ -100,7 +100,7 @@ try {
     $s.IconLocation=$exe+',0'
     $s.Save()
     if ($shell.CreateShortcut($tmp).TargetPath -ne $exe) { exit 5 }
-    if ($exists) { [IO.File]::Replace($tmp,$link,($tmp+".bak")); [IO.File]::Delete($tmp+".bak") }
+    if ($exists) { [IO.File]::Replace($tmp,$link,($tmp+'.bak')); [IO.File]::Delete($tmp+'.bak') }
     else { [IO.File]::Move($tmp,$link) }
     if ($shell.CreateShortcut($link).TargetPath -ne $exe) { exit 5 }
 } finally {
@@ -109,10 +109,10 @@ try {
 """
     exe=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
     result=subprocess.run([str(exe),'-NoProfile','-NonInteractive','-Command',script],env=env,
-        creationflags=subprocess.CREATE_NO_WINDOW,timeout=12,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        creationflags=subprocess.CREATE_NO_WINDOW,timeout=12,stdout=subprocess.DEVNULL,stderr=None if desktop is not None else subprocess.DEVNULL)
     if result.returncode==3:raise RuntimeError('같은 이름의 다른 바로가기가 있습니다. 이름을 바꾼 후 다시 시도하세요.')
     if result.returncode==4:return '더 최신 버전의 바탕화면 바로가기를 유지했습니다.'
-    ensure(result.returncode==0,'바탕화면 쓰기 권한 및 Windows 바로가기 설정을 확인하세요.')
+    ensure(result.returncode==0,'바탕화면 쓰기 권한 및 Windows 바로가기 설정을 확인하세요. 코드 %s'%result.returncode)
     return '바탕화면 단단 PRO 바로가기 연결 완료 · v'+tag.lstrip('v')
 
 def shortcut_status(folder,tag):

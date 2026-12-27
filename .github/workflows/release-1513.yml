@@ -2,7 +2,7 @@ name: Dandan PRO 1.5.13
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/release-1513.yml']
+    paths: ['.github/workflows/release-1513.yml', 'versions/1.5.13/updates.py', 'tools/winshortcut.py']
   workflow_dispatch:
 permissions:
   contents: write
