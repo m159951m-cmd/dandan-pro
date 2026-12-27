@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.20
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1520.yml', 'versions/1.5.20/updates.py', 'tools/build1520.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.20_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.19/Dandan_PRO_1.5.19_Win64.zip -o base.zip
+          python3 tools/build1520.py versions/1.5.20 base.zip "$FILE"
+          echo "856027db6545062b9c503358476dcb66e9c2332893d45c2ca7a759de20b74010  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.20 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.20 · 격리 배율 최대 20배" --notes "기본 탭에서 1~20배 선택. 기존 설정과 거래소 배율 검증 유지. 실제 주문 미검증. SHA-256 $sha"
+          gh release download v1.5.20 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.20 --draft=false --latest
