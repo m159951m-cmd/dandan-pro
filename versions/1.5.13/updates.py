@@ -82,6 +82,11 @@ if (!$dir -or !(Test-Path -LiteralPath $dir -PathType Container)) { exit 2 }
 $name=([string][char]0xB2E8)+[char]0xB2E8+' PRO.lnk'
 $link=Join-Path $dir $name
 $exe=Join-Path $env:DD_ROOT 'Dandan.exe'
+function Test-Target([string]$path) {
+    if ($path -eq $exe) { return $true }
+    if (!$path -or !(Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    return ((Get-Item -LiteralPath $path).FullName -eq (Get-Item -LiteralPath $exe).FullName)
+}
 $shell=New-Object -ComObject WScript.Shell
 $exists=Test-Path -LiteralPath $link
 if ($exists) {
@@ -99,10 +104,12 @@ try {
     $s.Description='Dandan PRO managed '+$env:DD_VERSION
     $s.IconLocation=$exe+',0'
     $s.Save()
-    if ($shell.CreateShortcut($tmp).TargetPath -ne $exe) { exit 5 }
+    $saved=$shell.CreateShortcut($tmp)
+    if (!(Test-Target $saved.TargetPath)) { [Console]::Error.WriteLine('Target: '+$saved.TargetPath+' expected '+$exe); exit 5 }
     if ($exists) { [IO.File]::Replace($tmp,$link,($tmp+'.bak')); [IO.File]::Delete($tmp+'.bak') }
     else { [IO.File]::Move($tmp,$link) }
-    if ($shell.CreateShortcut($link).TargetPath -ne $exe) { exit 5 }
+    $saved=$shell.CreateShortcut($link)
+    if (!(Test-Target $saved.TargetPath)) { exit 6 }
 } finally {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
 }

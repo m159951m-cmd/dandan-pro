@@ -2,8 +2,8 @@ import sys,tempfile
 from pathlib import Path
 sys.path.insert(0,'versions/1.5.13')
 import updates
-with tempfile.TemporaryDirectory() as tmp:
-    d=Path(tmp)
+with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+    d=Path(tmp).resolve()
     def make(name):
         root=d/name
         (root/'runtime').mkdir(parents=True)

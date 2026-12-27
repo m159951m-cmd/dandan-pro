@@ -17,6 +17,6 @@ if __name__=='__main__':
         new.write(folder/'test_rsi.py','test_rsi.py')
     with ZipFile(out) as archive:
         print(digest(archive))
-        if archive.testzip() or digest(archive)!='c1d91ae82e31308d9b848ccb46e32da015376ed0e2d9f7a12f5d4717cbff1241':
+        if archive.testzip() or digest(archive)!='22557cebc58b4dc8afa4403619a1af1559040f3b87ab5979c31d2b4c8cba04db':
             raise ValueError('Release contents differ from tested files')
     print(sha256(out.read_bytes()).hexdigest())
