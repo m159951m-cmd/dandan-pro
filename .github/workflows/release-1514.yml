@@ -1,0 +1,35 @@
+name: Dandan PRO 1.5.14
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1514.yml', 'versions/1.5.14/updates.py', 'tools/build1514.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.14_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.9/Dandan_PRO_1.5.9_Win64.zip -o base.zip
+          python3 tools/build1514.py versions/1.5.14 base.zip "$FILE"
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.14 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.14 · CRSI 수수료 반영 익절" --notes "CRSI 70/30 실시간 익절. 롱은 CRSI 70 이상, 숏은 30 이하일 때 예상 수수료(진입·청산 각각)와 청산 오차 여유 반영 후 순손익이 0 이상이면 시장가 종료합니다. 기본 예상 테이커 수수료율은 각 방향 0.075%, 청산 오차 여유 0.025%이며 Gate 계정 실제 요율에 맞게 설정하세요. 기존 보호 손절 유지. SHA-256 $sha"
+          gh release download v1.5.14 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.14 --draft=false --latest
