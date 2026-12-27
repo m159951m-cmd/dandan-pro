@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.22
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1522.yml', 'versions/1.5.22/updates.py', 'tools/build1522.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.22_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.21/Dandan_PRO_1.5.21_Win64.zip -o base.zip
+          python3 tools/build1522.py versions/1.5.22 base.zip "$FILE"
+          echo "f47efb48b4d0289dcec90f58be3aa4e3cd82d957281cd71555c2ebf747aff591  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.22 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.22 · 2분할 진입 가격 회복 처리" --notes "2차 주문 전 또는 전량 미체결 후 가격 회복 시 비상 손절 유지 및 재도달 대기. 일부 체결 후 재추가 없음. 실거래 미검증. SHA-256 $sha"
+          gh release download v1.5.22 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.22 --draft=false --latest
