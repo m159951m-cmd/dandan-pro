@@ -1,0 +1,35 @@
+name: Dandan PRO 1.5.15
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1515.yml', 'versions/1.5.15/updates.py', 'tools/build1515.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.15_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.9/Dandan_PRO_1.5.9_Win64.zip -o base.zip
+          python3 tools/build1515.py versions/1.5.15 base.zip "$FILE"
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.15 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.15 · 같은 봇 누적 기록 합산" --notes "같은 봇의 설정 변경으로 새 버전이 생겨도 봇 목록의 누적%와 종료 거래 수가 이전 버전 기록을 합산해 표시됩니다. CRSI 수수료 반영 익절과 보호 손절은 유지됩니다. SHA-256 $sha"
+          gh release download v1.5.15 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.15 --draft=false --latest
