@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.19
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1519.yml', 'versions/1.5.19/updates.py', 'tools/build1519.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.19_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.18/Dandan_PRO_1.5.18_Win64.zip -o base.zip
+          python3 tools/build1519.py versions/1.5.19 base.zip "$FILE"
+          echo "f3f9266bc0a89254856060ad74fdaa0d4c26e7c9ec4c224c54091c0ad229627c  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.19 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.19 · Post Only 주문 거절 처리" --notes "HTTP 400 ORDER_POC_IMMEDIATE 발생 시 신규 진입 생략 후 감시 유지. 응답 유실 차단 유지. 기존 미확정 기록 자동 삭제 없음. 실거래 미검증. SHA-256 $sha"
+          gh release download v1.5.19 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.19 --draft=false --latest
