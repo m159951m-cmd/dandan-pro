@@ -1,0 +1,46 @@
+name: Dandan PRO 1.5.13
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1513.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  shortcut:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -X utf8 tools/winshortcut.py
+  release:
+    needs: shortcut
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.13_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify against tested contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.9/Dandan_PRO_1.5.9_Win64.zip -o base.zip
+          python3 tools/build1513.py versions/1.5.13 base.zip "$FILE"
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.13 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.13 · 바탕화면 바로가기" --notes "처음에는 설치 후 열린 폴더에서 Dandan.exe를 한 번 실행하세요. 다음 업데이트부터 바탕화면 단단 PRO 바로가기가 자동 갱신됩니다. 기존 매매 전략 유지. SHA-256 $sha"
+          gh release download v1.5.13 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.13 --draft=false --latest
