@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.21
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1521.yml', 'versions/1.5.21/updates.py', 'tools/build1521.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.21_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.20/Dandan_PRO_1.5.20_Win64.zip -o base.zip
+          python3 tools/build1521.py versions/1.5.21 base.zip "$FILE"
+          echo "6bdb033f3b637bcd1a22da4fd4113b0bdb733bfab75432fb52b6f719d366dc66  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.21 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.21 · 내 봇 승률 표시" --notes "누적 수익률 옆에 동일 봇 이전 버전을 합산한 승률 표시. 종료 거래가 없으면 — 표시. SHA-256 $sha"
+          gh release download v1.5.21 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.21 --draft=false --latest
