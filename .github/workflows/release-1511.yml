@@ -1,0 +1,35 @@
+name: Dandan PRO 1.5.11
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1511.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.11_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify against tested contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.9/Dandan_PRO_1.5.9_Win64.zip -o base.zip
+          python3 tools/build1511.py versions/1.5.11 base.zip "$FILE"
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.11 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.11 · RSI 전략 4종" --notes "실거래 지원. 기존 봇 유지. 신규 RSI 전략은 내장 7일 백테스트에서 모두 손실. Windows 실환경과 실제 주문 미검증. 포지션과 주문이 없을 때 백업 후 업데이트하세요. SHA-256 $sha"
+          gh release download v1.5.11 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.11 --draft=false --latest
