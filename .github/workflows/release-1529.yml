@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.29
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1529.yml', 'versions/1.5.29/updates.py', 'tools/build1529.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.29_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.28/Dandan_PRO_1.5.28_Win64.zip -o base.zip
+          python3 tools/build1529.py versions/1.5.29 base.zip "$FILE"
+          echo "025f8ea92c6c842a484f2ed5adfdc5764d4952ec5ff8425dacf1537380e5d438  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.29 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.29 · CRSI 체결 수수료 반영" --notes "주문별 진입 비용과 계정 테이커 요율로 예상 순손익 계산. 내역 누락 시 요율 추정, 요율 조회 불가 시 편도 설정값 사용. 실계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.29 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.29 --draft=false --latest
