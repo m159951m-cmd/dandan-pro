@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.24
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1524.yml', 'versions/1.5.24/updates.py', 'tools/build1524.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.24_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.23/Dandan_PRO_1.5.23_Win64.zip -o base.zip
+          python3 tools/build1524.py versions/1.5.24 base.zip "$FILE"
+          echo "7b98b6d2bd5e3675b5afe3c6e203c447484e7d619aeb3f24ff5fa223c823c891  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.24 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.24 · 보호 갱신 중단 기록 대조" --notes "보호 손절 갱신 중단 시 보유 기록 확인 지원. 주문 없이 조회 및 백업. 실계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.24 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.24 --draft=false --latest
