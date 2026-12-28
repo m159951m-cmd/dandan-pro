@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.23
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1523.yml', 'versions/1.5.23/updates.py', 'tools/build1523.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.23_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.22/Dandan_PRO_1.5.22_Win64.zip -o base.zip
+          python3 tools/build1523.py versions/1.5.23 base.zip "$FILE"
+          echo "c41e568cce3dc93121014cb31336b1983caa4af0b8e90f54e0483f7c52ab0318  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.23 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.23 · 2분할 종료 대조" --notes "보유 기록 확인 시 2차 체결 평단 차이 1호가까지 조건부 허용. 종료 대조 대기 사유 표시. 실제 계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.23 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.23 --draft=false --latest
