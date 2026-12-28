@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.28
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1528.yml', 'versions/1.5.28/updates.py', 'tools/build1528.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.28_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.27/Dandan_PRO_1.5.27_Win64.zip -o base.zip
+          python3 tools/build1528.py versions/1.5.28 base.zip "$FILE"
+          echo "e07a9576524b5c1c8117fd13621262c9c0b5519ad3d766b89295ddbfd718aa51  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.28 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.28 · 자산 개요와 다크·라이트 테마" --notes "종목별 배정 기준액, 기간별 확정 손익, 선택 종목 가격과 예약 주문 요약. 1.5.27의 주문 및 전략 코드 유지. 실계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.28 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.28 --draft=false --latest
