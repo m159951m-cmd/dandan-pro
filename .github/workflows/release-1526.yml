@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.26
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1526.yml', 'versions/1.5.26/updates.py', 'tools/build1526.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.26_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.25/Dandan_PRO_1.5.25_Win64.zip -o base.zip
+          python3 tools/build1526.py versions/1.5.26 base.zip "$FILE"
+          echo "188b0cc7a298a545897a34e29e21794df52d8accf748e3d070b589d2fe113a7b  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.26 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.26 · 종료 기록 지연 자동 복구" --notes "실행 중 종료 기록 지연과 무보유 일시 조회 오류에 최대 120초 확인 대기. 계좌와 잔량·주문·손실 한도 검증 후 감시 재개. 수동 중지·권한 거부·불확실한 주문은 자동 재시작하지 않습니다. 실계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.26 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.26 --draft=false --latest
