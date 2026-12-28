@@ -1,0 +1,36 @@
+name: Dandan PRO 1.5.25
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1525.yml', 'versions/1.5.25/updates.py', 'tools/build1525.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.25_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.24/Dandan_PRO_1.5.24_Win64.zip -o base.zip
+          python3 tools/build1525.py versions/1.5.25 base.zip "$FILE"
+          echo "a7de5143100c2f45b582cfd6d7b1565d4c8cef83a526de5486a82b0d16e6ce73  $FILE" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.25 "$FILE" --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.25 · 2차 지정가 예약 및 고정 기준액" --notes "신규 2분할 주문은 1차 전량 체결 및 보호 확인 후 GTC 예약. 복리 OFF 시 고정 기준액. 연결 장애 시 포지션 종료 후에도 주문이 남을 수 있습니다. Gate에서 직접 확인하세요. 실계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.25 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release edit v1.5.25 --draft=false --latest
