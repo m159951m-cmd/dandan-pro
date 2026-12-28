@@ -1,0 +1,40 @@
+name: Dandan PRO 1.5.32
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1532.yml', 'versions/1.5.32/updates.py', 'tools/build1532.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.32_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.31/Dandan_PRO_1.5.31_Win64.zip -o base.zip
+          python3 tools/build1532.py versions/1.5.32 base.zip "$FILE"
+          echo "203a2d097aff4725c4454cc84e3356960fadafb62449c2dd1cc46f3b930ca089  $FILE" | sha256sum -c -
+          python3 tools/phonebuild1532.py versions/1.5.32 Dandan.pyz
+          echo "2a7774c7c6dcfed1e1c0fd998be52d702353f2b3245390153f1a5a3e40ccff91  Dandan.pyz" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.32 "$FILE" Dandan.pyz --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.32 · 전체 시드와 갤럭시 실행" --notes "시드 변화와 오늘 실현 순손익. 갤럭시 Termux 전용 Dandan.pyz. PC와 동시 실행 금지. 실제 기기와 실계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.32 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release download v1.5.32 --pattern Dandan.pyz --dir verify
+          cmp Dandan.pyz verify/Dandan.pyz
+          gh release edit v1.5.32 --draft=false --latest
