@@ -1,0 +1,40 @@
+name: Dandan PRO 1.5.39
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1539.yml', 'versions/1.5.39/updates.py', 'tools/build1539.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.39_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.38/Dandan_PRO_1.5.38_Win64.zip -o base.zip
+          python3 tools/build1539.py versions/1.5.39 base.zip "$FILE"
+          echo "2459b3d261a9778b564bcc66a3809090da649adb5eceaccf1119cd516375d21a  $FILE" | sha256sum -c -
+          python3 tools/phonebuild1539.py versions/1.5.39 DandanHome1539.pyz
+          echo "d84d2692d0e3cf07ae28e92e1c14440f80462aa3b5cd453b258826942864a669  DandanHome1539.pyz" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.39 "$FILE" DandanHome1539.pyz --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.39 · 지정가 익절 고정 및 손절가 변경 처리" --notes "모바일 연속 시작은 운영 시간 및 일일 횟수 제한 없이 감시합니다. 일일 손실 한도 유지. 진입·익절 지정가 고정, 손절만 시장가. 시간 등 지정가 IOC는 미체결 주의. 보호 수정 실패 시 기존 전량 손절이 확인되면 봇이 새 기준도 감시합니다. 앱 종료 시 거래소 손절만 남습니다. 보호 미확인 시 직접 확인 필요. PC와 폰 모두 업데이트하세요. 모바일 Termux 설치 명령은 python -I ~/storage/downloads/DandanHome1539.pyz --install 입니다. 실계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.39 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release download v1.5.39 --pattern DandanHome1539.pyz --dir verify
+          cmp DandanHome1539.pyz verify/DandanHome1539.pyz
+          gh release edit v1.5.39 --draft=false --latest
