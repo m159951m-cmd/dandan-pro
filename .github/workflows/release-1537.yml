@@ -1,0 +1,40 @@
+name: Dandan PRO 1.5.37
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1537.yml', 'versions/1.5.37/updates.py', 'tools/build1537.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.37_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.36/Dandan_PRO_1.5.36_Win64.zip -o base.zip
+          python3 tools/build1537.py versions/1.5.37 base.zip "$FILE"
+          echo "f5ce30a1aa73d055882adcbf1e8b9d6ac74e1d60d9fae2173bfba15d107a135c  $FILE" | sha256sum -c -
+          python3 tools/phonebuild1537.py versions/1.5.37 Dandan.pyz
+          echo "de191c4200d7625bf27d6210d5d15e2996cb504ab02749f386d12a908848e08d  Dandan.pyz" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.37 "$FILE" Dandan.pyz --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.37 · 봇별 익절 방식 선택" --notes "수정 → 기본 → 익절 방식. 지정가 Post Only 기본값, 시장가 선택 가능. CRSI 및 목표가에 적용. 손절·시간·긴급 종료 규칙 유지. 실계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.37 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release download v1.5.37 --pattern Dandan.pyz --dir verify
+          cmp Dandan.pyz verify/Dandan.pyz
+          gh release edit v1.5.37 --draft=false --latest
