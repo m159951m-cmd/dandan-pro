@@ -1,0 +1,40 @@
+name: Dandan PRO 1.5.38
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1538.yml', 'versions/1.5.38/updates.py', 'tools/build1538.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.38_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.37/Dandan_PRO_1.5.37_Win64.zip -o base.zip
+          python3 tools/build1538.py versions/1.5.38 base.zip "$FILE"
+          echo "beb9b364e73ffd9d0b73a2f437ff67ffafaa3f1f3776d5336dd84b61f8857a1a  $FILE" | sha256sum -c -
+          python3 tools/phonebuild1538.py versions/1.5.38 DandanHome1538.pyz
+          echo "f3fba1db79c1bd953f106fef645aa43d5f3e4153b54f1db7f74230fbea0964af  DandanHome1538.pyz" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.38 "$FILE" DandanHome1538.pyz --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.38 · 분할 손절 검증 수정" --notes "Gate auto_size 조회 누락 대응. 긴급 보호 유지. 모바일 Termux 설치 명령은 python -I ~/storage/downloads/DandanHome1538.pyz --install 입니다. 실계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.38 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release download v1.5.38 --pattern DandanHome1538.pyz --dir verify
+          cmp DandanHome1538.pyz verify/DandanHome1538.pyz
+          gh release edit v1.5.38 --draft=false --latest
