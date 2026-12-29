@@ -1,0 +1,36 @@
+name: Dandan PRO Galaxy home shortcut
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/galaxy-home-1537.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and check Galaxy launcher
+        run: |
+          set -euo pipefail
+          cp -r versions/1.5.37 /tmp/home-build
+          cp galaxy/home-1537/* /tmp/home-build/
+          python3 tools/homebuild1537.py /tmp/home-build DandanHome.pyz
+          echo "cc9a96254f4d07531d8fa56078dd942a8402bcf07964931eb81fb54b2e944e51  DandanHome.pyz" | sha256sum -c -
+          export TEST_HOME_ARCHIVE="$PWD/DandanHome.pyz"
+          cd /tmp/home-build
+          python3 -m unittest test_home -v
+      - name: Verify download and publish mobile only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v1.5.37-home.1 DandanHome.pyz --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.37 · 갤럭시 홈 바로가기" --notes "Termux에서 python -I ~/storage/downloads/DandanHome.pyz --install 실행 후 Termux:Widget에서 단단 PRO 바로가기를 추가하세요. 이전 실행기는 안전하게 종료한 후 사용하세요. PC 버전 변경 없음. 실제 갤럭시 및 실계좌 미검증."
+          gh release download v1.5.37-home.1 --pattern DandanHome.pyz --dir verify
+          cmp DandanHome.pyz verify/DandanHome.pyz
+          gh release edit v1.5.37-home.1 --draft=false --latest=false
