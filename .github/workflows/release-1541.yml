@@ -1,0 +1,40 @@
+name: Dandan PRO 1.5.41
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1541.yml', 'versions/1.5.41/updates.py', 'tools/build1541.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'm159951m-cmd/dandan-pro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FILE: Dandan_PRO_1.5.41_Win64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify release contents
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/m159951m-cmd/dandan-pro/releases/download/v1.5.40/Dandan_PRO_1.5.40_Win64.zip -o base.zip
+          python3 tools/build1541.py versions/1.5.41 base.zip "$FILE"
+          echo "e4c6f7be4a0ac0a1a76523102bb2a2185b33a660decb9065a4a4e0a3335a9a01  $FILE" | sha256sum -c -
+          python3 tools/phonebuild1541.py versions/1.5.41 DandanHome1541.pyz
+          echo "48dd62cdb2f1a3c04fcbb8467f0e3ad7e3cda7acaea6310724ba62a22751d58b  DandanHome1541.pyz" | sha256sum -c -
+          unzip -tq "$FILE"
+      - name: Verify draft download and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(sha256sum "$FILE" | cut -d' ' -f1)
+          gh release create v1.5.41 "$FILE" DandanHome1541.pyz --draft --target "$GITHUB_SHA" --title "단단 PRO 1.5.41 · 지정가 체결과 보호 주문 재확인" --notes "익절 체결 중 보호 주문 조회 시차를 대조하고 실제 정지 사유를 유지합니다. PC와 갤럭시 모두 업데이트하세요. 자동 업데이트 미사용 시 python -I ~/storage/downloads/DandanHome1541.pyz --install-auto · 실계좌 미검증. SHA-256 $sha"
+          gh release download v1.5.41 --pattern "$FILE" --dir verify
+          cmp "$FILE" "verify/$FILE"
+          gh release download v1.5.41 --pattern DandanHome1541.pyz --dir verify
+          cmp DandanHome1541.pyz verify/DandanHome1541.pyz
+          gh release edit v1.5.41 --draft=false --latest
